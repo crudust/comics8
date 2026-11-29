@@ -2,6 +2,7 @@ package com.comics8.desktop.ui
 
 import coil3.ImageLoader
 import coil3.PlatformContext
+import coil3.memory.MemoryCache
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
 import coil3.request.CachePolicy
@@ -12,8 +13,6 @@ import coil3.request.maxBitmapSize
 import coil3.size.Precision
 import coil3.size.Scale
 import coil3.size.Size
-import com.comics8.core.image.ImageCacheRole
-import com.comics8.core.image.ImageMemoryPolicy
 import com.comics8.core.model.EpisodeItem
 import com.comics8.core.model.EpisodePage
 import com.comics8.core.model.ListingPage
@@ -31,9 +30,7 @@ import com.comics8.core.source.local.ZipImageUri
 import com.comics8.desktop.ui.util.DesktopCoil
 import com.comics8.shared.image.READER_LONG_EDGE_PX
 import com.comics8.shared.image.READER_SHORT_EDGE_PX
-import com.comics8.shared.image.RolePartitionedMemoryCache
 import com.comics8.shared.image.SkiaThumbEncoder
-import com.comics8.shared.image.imageCacheRole
 import com.comics8.shared.image.readerImageSizing
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.runBlocking
@@ -56,7 +53,7 @@ class DesktopImageCacheTest {
     ): Pair<ImageLoader, File> {
         val tempRoot = createTempDirectory("desk-coil-test").toFile().apply { deleteOnExit() }
         val thumbs = CoverThumbCache(File(tempRoot, "thumbs"), SkiaThumbEncoder)
-        val memCache = RolePartitionedMemoryCache(ImageMemoryPolicy.partition(32L * 1024L * 1024L))
+        val memCache = MemoryCache.Builder().maxSizeBytes(32L * 1024L * 1024L).build()
         val loader = DesktopCoil.createImageLoader(
             httpClient = httpClient,
             registry = registry,
@@ -141,8 +138,9 @@ class DesktopImageCacheTest {
                 )
                 assertThat(result).isInstanceOf(SuccessResult::class.java)
                 val success = result as SuccessResult
-                assertThat(success.image.width).isEqualTo(2036)
-                assertThat(success.image.height).isEqualTo(2880)
+                assertThat(success.image.width).isEqualTo(READER_SHORT_EDGE_PX)
+                assertThat(success.image.height).isEqualTo(2546)
+                assertThat(success.image.shareable).isTrue()
 
                 val webp = SkiaThumbEncoder.webp(bytes, 320, 80)
                 assertThat(webp).isNotEmpty()
@@ -230,7 +228,6 @@ class DesktopImageCacheTest {
             val result = loader.execute(
                 ImageRequest.Builder(PlatformContext.INSTANCE)
                     .data(origUrl)
-                    .imageCacheRole(ImageCacheRole.READER, origUrl)
                     .readerImageSizing(Size(READER_SHORT_EDGE_PX, READER_LONG_EDGE_PX))
                     .build(),
             )
@@ -292,7 +289,6 @@ class DesktopImageCacheTest {
             val autoResult = loader.execute(
                 ImageRequest.Builder(PlatformContext.INSTANCE)
                     .data(origUrl)
-                    .imageCacheRole(ImageCacheRole.READER, origUrl)
                     .readerImageSizing(Size(READER_SHORT_EDGE_PX, READER_LONG_EDGE_PX))
                     .build(),
             )
@@ -304,7 +300,6 @@ class DesktopImageCacheTest {
             val manualResult = loader.execute(
                 ImageRequest.Builder(PlatformContext.INSTANCE)
                     .data(origUrl)
-                    .imageCacheRole(ImageCacheRole.READER, origUrl)
                     .readerImageSizing(Size(READER_SHORT_EDGE_PX, READER_LONG_EDGE_PX))
                     .memoryCachePolicy(CachePolicy.WRITE_ONLY)
                     .diskCachePolicy(CachePolicy.WRITE_ONLY)

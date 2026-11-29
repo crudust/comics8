@@ -5,7 +5,6 @@ import com.comics8.core.data.InMemoryKeyValuePrefs
 import com.comics8.core.data.SharedToonRepository
 import com.comics8.core.i18n.AppLanguage
 import com.comics8.core.i18n.AppStrings
-import com.comics8.core.image.ImageCacheRole
 import com.comics8.core.model.AppUpdateState
 import com.comics8.core.model.EpisodeItem
 import com.comics8.core.model.EpisodePage
@@ -84,8 +83,6 @@ class SharedAppControllerTest {
             override val sourceSettings = this@SharedAppControllerTest.sourceSettings
             override val localLibraryIndexFile = File(tempDir, "local.json")
             override fun materializeLocalRoots() = emptyList<File>()
-            override fun clearImageMemory(role: ImageCacheRole) {}
-            override fun evictReaderImage(url: String) {}
             override val appVersionName = "1.0.0"
             override val appVersionCode = 1
             override suspend fun checkForAppUpdate(serverUrl: String, strings: AppStrings) =
@@ -423,8 +420,6 @@ class SharedAppControllerTest {
             override val sourceSettings = this@SharedAppControllerTest.sourceSettings
             override val localLibraryIndexFile = File(tempDir, "local-sync.json")
             override fun materializeLocalRoots() = emptyList<File>()
-            override fun clearImageMemory(role: ImageCacheRole) {}
-            override fun evictReaderImage(url: String) {}
             override val appVersionName = "1.0.0"
             override val appVersionCode = 1
             override suspend fun checkForAppUpdate(serverUrl: String, strings: AppStrings) =
@@ -526,8 +521,6 @@ class SharedAppControllerTest {
             override val sourceSettings = this@SharedAppControllerTest.sourceSettings
             override val localLibraryIndexFile = File(tempDir, "local-persist.json")
             override fun materializeLocalRoots() = emptyList<File>()
-            override fun clearImageMemory(role: ImageCacheRole) {}
-            override fun evictReaderImage(url: String) {}
             override val persistGlobalReaderDefaults = true
             override val appVersionName = "1.0.0"
             override val appVersionCode = 1

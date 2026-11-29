@@ -3,7 +3,6 @@ package com.comics8.desktop.ui
 import com.comics8.core.app.PlatformHost
 import com.comics8.core.app.SharedAppController
 import com.comics8.core.i18n.AppStrings
-import com.comics8.core.image.ImageCacheRole
 import com.comics8.core.model.AppUpdateState
 import com.comics8.core.model.EpisodeItem
 import com.comics8.core.model.ToonItem
@@ -55,8 +54,8 @@ class DesktopViewModel(
         override fun materializeLocalRoots(): List<File> =
             DesktopSourcePrefs.libraryRoots().map { File(it) }
 
-        override fun clearImageMemory(role: ImageCacheRole) {
-            DesktopCoil.clear(role)
+        override fun clearImageMemory() {
+            DesktopCoil.clearMemory()
         }
 
         override fun cancelPendingImagePreviews() {
@@ -65,16 +64,6 @@ class DesktopViewModel(
 
         override fun clearImageFailures() {
             DesktopCoil.clearFailures()
-        }
-
-        override fun preloadReaderImages(urls: List<String>) {
-            scope.launch(Dispatchers.IO) {
-                DesktopCoil.preload(ImageCacheRole.READER, urls)
-            }
-        }
-
-        override fun evictReaderImage(url: String) {
-            DesktopCoil.evict(ImageCacheRole.READER, url)
         }
 
         override fun pickLibraryFolder(): File? = this@DesktopViewModel.pickLibraryFolder()

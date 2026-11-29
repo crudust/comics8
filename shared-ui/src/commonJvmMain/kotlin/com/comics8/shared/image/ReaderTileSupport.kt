@@ -1,8 +1,11 @@
 package com.comics8.shared.image
 
 import coil3.Extras
+import coil3.decode.DecodeUtils
 import coil3.request.ImageRequest
+import coil3.request.Options
 import coil3.request.maxBitmapSize
+import coil3.size.Dimension
 import coil3.size.Precision
 import coil3.size.Scale
 import coil3.size.Size
@@ -10,6 +13,7 @@ import com.comics8.core.model.CropRect
 import com.comics8.core.model.ImageHalf
 import com.comics8.core.model.ImageTile
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.roundToInt
 
 const val READER_SHORT_EDGE_PX = 1800
 const val READER_LONG_EDGE_PX = 16384
@@ -27,9 +31,6 @@ internal const val READER_TILE_IDENTITY_MARKER = "#tile/"
 fun readerTileIdentity(url: String, tile: ImageTile?): String =
     if (tile == null || tile.tileCount <= 1) url else "$url$READER_TILE_IDENTITY_MARKER${tile.tileIndex}/${tile.tileCount}"
 
-/** Prefix owned by [url]'s slices, used to evict every slice of one image at once. */
-fun readerTileIdentityPrefix(url: String): String = "$url$READER_TILE_IDENTITY_MARKER"
-
 /** Attaches the slice to render so platform tile decoders decode only that region. */
 fun ImageRequest.Builder.readerTile(tile: ImageTile?): ImageRequest.Builder = apply {
     if (tile != null && tile.tileCount > 1) extras[ReaderTileKey] = tile
@@ -44,8 +45,30 @@ fun ImageRequest.Builder.readerImageSizing(
 ): ImageRequest.Builder =
     size(Size.ORIGINAL)
         .scale(Scale.FIT)
-        .precision(Precision.EXACT)
+        .precision(Precision.INEXACT)
         .maxBitmapSize(maxBitmapSize)
+
+/** Computes the downsampled target bitmap dimensions honoring [Options.size], [Options.scale], and [Options.maxBitmapSize]. */
+fun computeTargetBitmapSize(
+    srcWidth: Int,
+    srcHeight: Int,
+    options: Options,
+): Pair<Int, Int> {
+    val dstW = (options.size.width as? Dimension.Pixels)?.px ?: srcWidth
+    val dstH = (options.size.height as? Dimension.Pixels)?.px ?: srcHeight
+    val multiplier = DecodeUtils.computeSizeMultiplier(
+        srcWidth = srcWidth,
+        srcHeight = srcHeight,
+        dstWidth = dstW,
+        dstHeight = dstH,
+        scale = options.scale,
+        maxSize = options.maxBitmapSize,
+    ).coerceAtMost(1.0)
+    if (multiplier >= 1.0) return srcWidth to srcHeight
+    val targetW = (srcWidth * multiplier).roundToInt().coerceAtLeast(1)
+    val targetH = (srcHeight * multiplier).roundToInt().coerceAtLeast(1)
+    return targetW to targetH
+}
 
 /** Caches computed split-mode content crop rectangles by `(url, half)`. */
 object ReaderCropRectCache {

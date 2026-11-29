@@ -38,11 +38,8 @@ compose.desktop {
     application {
         mainClass = "com.comics8.desktop.MainKt"
         jvmArgs += listOf(
-            "-Xmx512m",
+            "-Xmx1024m",
             "-XX:+UseG1GC",
-            "-XX:G1PeriodicGCInterval=3000",
-            "-XX:MinHeapFreeRatio=20",
-            "-XX:MaxHeapFreeRatio=40",
         )
         if (System.getProperty("os.name").orEmpty().lowercase().contains("mac")) {
             jvmArgs += "--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED"
@@ -57,7 +54,7 @@ compose.desktop {
                 "jdk.unsupported",
             )
             packageName = "Comics8"
-            packageVersion = "1.2.62"
+            packageVersion = "1.2.63"
             description = "Comics8 Monitor Desktop"
             macOS {
                 bundleID = "com.comics8.desktop"

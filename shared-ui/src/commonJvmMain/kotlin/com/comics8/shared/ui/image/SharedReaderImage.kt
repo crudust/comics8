@@ -40,7 +40,6 @@ import coil3.network.httpHeaders
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.size.Size
-import com.comics8.core.image.ImageCacheRole
 import com.comics8.core.model.CropRect
 import com.comics8.core.model.ImageHalf
 import com.comics8.core.model.ImageTile
@@ -48,7 +47,6 @@ import com.comics8.core.model.computeContentCropRect
 import com.comics8.core.network.ComicImageInterceptor
 import com.comics8.shared.image.ReaderCropRectCache
 import com.comics8.shared.image.extractCropImageTarget
-import com.comics8.shared.image.imageCacheRole
 import com.comics8.shared.image.readerImageSizing
 import com.comics8.shared.image.readerTile
 import com.comics8.shared.image.readerTileIdentity
@@ -90,10 +88,12 @@ fun ReaderImage(
     val imageModel = remember(effectiveUrl, half, tile, retryKey, maxBitmapSize, platformContext) {
         ImageRequest.Builder(platformContext)
             .data(effectiveUrl)
-            .imageCacheRole(ImageCacheRole.READER, readerTileIdentity(effectiveUrl.toString(), tile))
             .readerTile(tile)
             .readerImageSizing(maxBitmapSize)
             .apply {
+                if (tile != null && tile.tileCount > 1) {
+                    memoryCacheKey(readerTileIdentity(effectiveUrl.toString(), tile))
+                }
                 if (retryKey > 0) {
                     memoryCachePolicy(CachePolicy.WRITE_ONLY)
                     diskCachePolicy(CachePolicy.WRITE_ONLY)

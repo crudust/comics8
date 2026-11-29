@@ -1,6 +1,6 @@
 package com.comics8.desktop
 
 object DesktopVersion {
-    const val VERSION_NAME = "0.2.62"
-    const val VERSION_CODE = 67
+    const val VERSION_NAME = "0.2.63"
+    const val VERSION_CODE = 68
 }

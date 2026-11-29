@@ -3,35 +3,22 @@ package com.comics8.desktop.ui.util
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
-import coil3.request.ImageRequest
-import coil3.request.maxBitmapSize
-import coil3.size.Size
-import com.comics8.core.image.ImageCacheRole
-import com.comics8.core.image.ImageMemoryPolicy
+import coil3.memory.MemoryCache
 import com.comics8.core.network.ImageFallbacks
 import com.comics8.core.source.SourceRegistry
 import com.comics8.core.source.local.CoverThumbCache
-import com.comics8.shared.image.READER_LONG_EDGE_PX
-import com.comics8.shared.image.READER_SHORT_EDGE_PX
 import com.comics8.shared.image.ReaderCropRectCache
-import com.comics8.shared.image.RolePartitionedMemoryCache
 import com.comics8.shared.image.SkiaAvifCoilDecoder
 import com.comics8.shared.image.SkiaReaderTileDecoder
 import com.comics8.shared.image.SkiaThumbEncoder
-import com.comics8.shared.image.THUMBNAIL_MAX_EDGE_PX
 import com.comics8.shared.image.buildComicsImageLoader
-import com.comics8.shared.image.imageCacheRole
-import com.comics8.shared.image.readerImageSizing
-import com.comics8.shared.image.readerTileIdentityPrefix
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 object DesktopCoil {
-    private const val MEMORY_MAX_BYTES = 160L * 1024L * 1024L
+    private const val MEMORY_MAX_BYTES = 320L * 1024L * 1024L
     private const val DISK_CACHE_MAX_BYTES = 400L * 1024L * 1024L
     private val cacheRoot = File(System.getProperty("user.home"), ".comics8/cache")
     private val singletonRegistered = AtomicBoolean(false)
@@ -43,7 +30,9 @@ object DesktopCoil {
         targetSizeBytes = 240L * 1024L * 1024L,
     )
 
-    val memoryCache = RolePartitionedMemoryCache(ImageMemoryPolicy.partition(MEMORY_MAX_BYTES))
+    val memoryCache: MemoryCache = MemoryCache.Builder()
+        .maxSizeBytes(MEMORY_MAX_BYTES)
+        .build()
 
     @Volatile
     private var defaultHttpClient: OkHttpClient = OkHttpClient.Builder()
@@ -67,7 +56,7 @@ object DesktopCoil {
         readerCacheDir: File = File(cacheRoot, "network_reader"),
         diskCacheDir: File = File(cacheRoot, "coil"),
         diskCacheMaxBytes: Long = DISK_CACHE_MAX_BYTES,
-        memoryCache: RolePartitionedMemoryCache = this.memoryCache,
+        memoryCache: MemoryCache = this.memoryCache,
         coverThumbs: CoverThumbCache = this.coverThumbs,
     ): ImageLoader =
         buildComicsImageLoader(
@@ -97,24 +86,13 @@ object DesktopCoil {
         }
     }
 
-    fun clear(role: ImageCacheRole) {
-        memoryCache.clear(role)
-        if (role == ImageCacheRole.READER) {
-            ReaderCropRectCache.clear()
-            System.gc()
-        }
+    fun clearMemory() {
+        memoryCache.clear()
+        ReaderCropRectCache.clear()
     }
 
     fun trimMemory() {
-        clear(ImageCacheRole.READER)
-    }
-
-    fun evict(role: ImageCacheRole, url: String) {
-        if (url.isBlank()) return
-        memoryCache.remove(role, url)
-        if (role == ImageCacheRole.READER) {
-            memoryCache.removeMatching(role, readerTileIdentityPrefix(url))
-        }
+        memoryCache.trimToSize(memoryCache.maxSize / 4)
     }
 
     fun clearFailures() {
@@ -122,29 +100,6 @@ object DesktopCoil {
     }
 
     fun cancelPendingPreviews() = Unit
-
-    suspend fun preload(
-        role: ImageCacheRole,
-        urls: List<String>,
-        maxBitmapSize: Size = Size(READER_SHORT_EDGE_PX, READER_LONG_EDGE_PX),
-    ) = withContext(Dispatchers.IO) {
-        val loader = imageLoader
-        for (url in urls.distinct()) {
-            if (url.isBlank()) continue
-            val request = ImageRequest.Builder(PlatformContext.INSTANCE)
-                .data(url)
-                .imageCacheRole(role, url)
-                .apply {
-                    if (role == ImageCacheRole.READER) {
-                        readerImageSizing(maxBitmapSize)
-                    } else {
-                        maxBitmapSize(Size(THUMBNAIL_MAX_EDGE_PX, THUMBNAIL_MAX_EDGE_PX))
-                    }
-                }
-                .build()
-            loader.execute(request)
-        }
-    }
 
     fun close() {
         memoryCache.clear()

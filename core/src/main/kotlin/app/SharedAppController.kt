@@ -591,7 +591,6 @@ class SharedAppController(
     fun flushPendingPageSave() = readerSession.flushPendingPageSave()
     fun flushAndSyncOnBackground() = readerSession.flushAndSyncOnBackground()
     fun closeReader() = readerSession.closeReader()
-    fun evictReaderImage(url: String) = readerSession.evictReaderImage(url)
     fun toggleFullscreen() = readerSession.toggleFullscreen()
     fun openNextEpisode() = readerSession.openNextEpisode()
     fun openPrevEpisode() = readerSession.openPrevEpisode()

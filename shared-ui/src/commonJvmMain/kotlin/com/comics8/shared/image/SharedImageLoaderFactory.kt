@@ -4,6 +4,7 @@ import coil3.ComponentRegistry
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.disk.DiskCache
+import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import com.comics8.core.source.local.CoverThumbCache
 import okhttp3.OkHttpClient
@@ -20,7 +21,7 @@ fun buildComicsImageLoader(
     readerCacheDir: File,
     diskCacheDir: File,
     diskCacheMaxBytes: Long,
-    memoryCache: RolePartitionedMemoryCache,
+    memoryCache: MemoryCache,
     fallbacksProvider: (String) -> List<String>,
     extraComponents: ComponentRegistry.Builder.() -> Unit = {},
 ): ImageLoader {

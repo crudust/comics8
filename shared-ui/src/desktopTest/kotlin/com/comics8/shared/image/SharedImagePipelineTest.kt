@@ -3,15 +3,14 @@ package com.comics8.shared.image
 import coil3.BitmapImage
 import coil3.ImageLoader
 import coil3.PlatformContext
-import coil3.asImage
+import coil3.decode.DataSource
 import coil3.fetch.SourceFetchResult
 import coil3.memory.MemoryCache
 import coil3.request.Options
 import coil3.request.SuccessResult
+import coil3.request.maxBitmapSize
 import coil3.size.Size
 import coil3.toUri
-import com.comics8.core.image.ImageCacheRole
-import com.comics8.core.image.ImageMemoryPolicy
 import com.comics8.core.model.ImageTile
 import com.comics8.core.source.LocalImageUri
 import com.comics8.core.source.local.CoverThumbCache
@@ -19,9 +18,7 @@ import com.comics8.core.source.local.ZipImageUri
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
-import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
-import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Surface
 import org.junit.Test
 import java.io.File
@@ -31,37 +28,56 @@ import kotlin.io.path.createTempDirectory
 
 class SharedImagePipelineTest {
     @Test
-    fun rolePartitionedMemoryCacheIsolatesEvictionByRole() {
-        val cache = RolePartitionedMemoryCache(ImageMemoryPolicy.partition(4L * 1024L * 1024L))
-        val bmp = Bitmap().apply { allocPixels(ImageInfo.makeN32Premul(2, 2)) }
-        val img = bmp.asImage()
-        val gridKey = MemoryCache.Key(ImageCacheRole.GRID.cacheKey("https://example.com/cover.jpg"))
-        val tile0Key = MemoryCache.Key(
-            ImageCacheRole.READER.cacheKey(readerTileIdentity("https://example.com/p1.jpg", ImageTile(0, 0, 2))),
-        )
-        val tile1Key = MemoryCache.Key(
-            ImageCacheRole.READER.cacheKey(readerTileIdentity("https://example.com/p1.jpg", ImageTile(0, 1, 2))),
-        )
-        val otherReaderKey = MemoryCache.Key(
-            ImageCacheRole.READER.cacheKey("https://example.com/p2.jpg"),
-        )
+    fun readerImageSizingCachesDownsampledImageAndDoesNotReuseSmallerThumbnail() = runBlocking {
+        val root = createTempDirectory("shared-cache-test").toFile().apply { deleteOnExit() }
+        val pngFile = File(root, "page.png")
+        val surface = Surface.makeRasterN32Premul(2000, 3000)
+        val snapshot = surface.makeImageSnapshot()
+        pngFile.writeBytes(snapshot.encodeToData(EncodedImageFormat.PNG, 100)!!.bytes)
+        snapshot.close()
+        surface.close()
 
-        cache[gridKey] = MemoryCache.Value(img)
-        cache[tile0Key] = MemoryCache.Value(img)
-        cache[tile1Key] = MemoryCache.Value(img)
-        cache[otherReaderKey] = MemoryCache.Value(img)
+        val loader = buildComicsImageLoader(
+            context = PlatformContext.INSTANCE,
+            httpClient = OkHttpClient(),
+            coverThumbs = CoverThumbCache(File(root, "thumbs"), SkiaThumbEncoder),
+            readerCacheDir = File(root, "reader"),
+            diskCacheDir = File(root, "disk"),
+            diskCacheMaxBytes = 8L * 1024L * 1024L,
+            memoryCache = MemoryCache.Builder().maxSizeBytes(32L * 1024L * 1024L).build(),
+            fallbacksProvider = { emptyList() },
+        )
+        try {
+            val url = LocalImageUri.fromFile(pngFile)
+            val thumbResult = loader.execute(
+                coil3.request.ImageRequest.Builder(PlatformContext.INSTANCE)
+                    .data(url)
+                    .maxBitmapSize(Size(THUMBNAIL_MAX_EDGE_PX, THUMBNAIL_MAX_EDGE_PX))
+                    .build(),
+            ) as SuccessResult
+            assertThat(thumbResult.image.height).isEqualTo(THUMBNAIL_MAX_EDGE_PX)
 
-        // Evicting p1's slices keeps both GRID and p2 intact.
-        val removed = cache.removeMatching(ImageCacheRole.READER, readerTileIdentityPrefix("https://example.com/p1.jpg"))
-        assertThat(removed).isEqualTo(2)
-        assertThat(cache[gridKey]).isNotNull()
-        assertThat(cache[otherReaderKey]).isNotNull()
-        assertThat(cache[tile0Key]).isNull()
+            val firstReaderResult = loader.execute(
+                coil3.request.ImageRequest.Builder(PlatformContext.INSTANCE)
+                    .data(url)
+                    .readerImageSizing(Size(READER_SHORT_EDGE_PX, READER_LONG_EDGE_PX))
+                    .build(),
+            ) as SuccessResult
+            assertThat(firstReaderResult.dataSource).isNotEqualTo(DataSource.MEMORY_CACHE)
+            assertThat(firstReaderResult.image.shareable).isTrue()
+            assertThat(firstReaderResult.image.width).isEqualTo(READER_SHORT_EDGE_PX)
+            assertThat(firstReaderResult.image.height).isEqualTo(2700)
 
-        // Clearing READER keeps GRID intact.
-        cache.clear(ImageCacheRole.READER)
-        assertThat(cache[otherReaderKey]).isNull()
-        assertThat(cache[gridKey]).isNotNull()
+            val cachedReaderResult = loader.execute(
+                coil3.request.ImageRequest.Builder(PlatformContext.INSTANCE)
+                    .data(url)
+                    .readerImageSizing(Size(READER_SHORT_EDGE_PX, READER_LONG_EDGE_PX))
+                    .build(),
+            ) as SuccessResult
+            assertThat(cachedReaderResult.dataSource).isEqualTo(DataSource.MEMORY_CACHE)
+        } finally {
+            loader.shutdown()
+        }
     }
 
     @Test
@@ -81,24 +97,27 @@ class SharedImagePipelineTest {
             readerCacheDir = File(root, "reader"),
             diskCacheDir = File(root, "disk"),
             diskCacheMaxBytes = 8L * 1024L * 1024L,
-            memoryCache = RolePartitionedMemoryCache(ImageMemoryPolicy.partition(8L * 1024L * 1024L)),
+            memoryCache = MemoryCache.Builder().maxSizeBytes(8L * 1024L * 1024L).build(),
             fallbacksProvider = { emptyList() },
             extraComponents = { add(SkiaReaderTileDecoder.Factory()) },
         )
         try {
             val url = LocalImageUri.fromFile(pngFile)
             val tile0 = ImageTile(imageIndex = 0, tileIndex = 0, tileCount = 4)
-            val res0 = loader.execute(
-                coil3.request.ImageRequest.Builder(PlatformContext.INSTANCE)
-                    .data(url)
-                    .imageCacheRole(ImageCacheRole.READER, readerTileIdentity(url, tile0))
-                    .readerTile(tile0)
-                    .readerImageSizing(Size(1800, 16384))
-                    .build(),
-            ) as SuccessResult
+            val request = coil3.request.ImageRequest.Builder(PlatformContext.INSTANCE)
+                .data(url)
+                .memoryCacheKey(readerTileIdentity(url, tile0))
+                .readerTile(tile0)
+                .readerImageSizing(Size(1800, 16384))
+                .build()
+            val res0 = loader.execute(request) as SuccessResult
             assertThat(res0.image.width).isEqualTo(100)
             assertThat(res0.image.height).isEqualTo(250)
             assertThat(res0.image).isInstanceOf(BitmapImage::class.java)
+            assertThat(res0.image.shareable).isTrue()
+
+            val cached = loader.execute(request) as SuccessResult
+            assertThat(cached.dataSource).isEqualTo(DataSource.MEMORY_CACHE)
         } finally {
             loader.shutdown()
         }
@@ -131,7 +150,7 @@ class SharedImagePipelineTest {
             readerCacheDir = File(root, "reader"),
             diskCacheDir = File(root, "disk"),
             diskCacheMaxBytes = 8L * 1024L * 1024L,
-            memoryCache = RolePartitionedMemoryCache(ImageMemoryPolicy.partition(8L * 1024L * 1024L)),
+            memoryCache = MemoryCache.Builder().maxSizeBytes(8L * 1024L * 1024L).build(),
             fallbacksProvider = { emptyList() },
         )
         try {

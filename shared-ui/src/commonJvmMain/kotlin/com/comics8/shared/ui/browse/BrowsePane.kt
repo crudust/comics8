@@ -41,7 +41,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.comics8.core.app.AppUiState
 import com.comics8.core.app.SharedAppController
-import com.comics8.core.image.ImageCacheRole
 import com.comics8.core.model.BrowseTab
 import com.comics8.core.model.ToonItem
 import com.comics8.core.source.SourceRegistry
@@ -316,7 +315,6 @@ fun ToonCard(
         ) {
             ComicImage(
                 url = item.thumbUrl,
-                cacheRole = ImageCacheRole.GRID,
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 refreshEpoch = refreshEpoch,

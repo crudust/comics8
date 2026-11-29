@@ -1,6 +1,13 @@
 package com.comics8.core.image
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import org.glavo.avif.AvifImage
+import org.glavo.avif.AvifImageReaderFactory
+import org.glavo.avif.AvifPixelFormat
+import java.nio.IntBuffer
 
 data class DecodedAvif(
     val width: Int,
@@ -21,7 +28,16 @@ data class DecodedAvif(
     }
 }
 
+data class DecodedAvifBuffer(
+    val width: Int,
+    val height: Int,
+    val argbPixels: IntBuffer,
+)
+
 object AvifDecoder {
+    private val READER_FACTORY = AvifImageReaderFactory.DEFAULT.withOutputPixelFormat(AvifPixelFormat.ARGB_8888)
+    private val decodeSemaphore = Semaphore(2)
+
     fun isAvif(bytes: ByteArray): Boolean {
         if (bytes.size < 12) return false
         val isFtyp = bytes[4] == 0x66.toByte() && bytes[5] == 0x74.toByte() &&
@@ -32,13 +48,36 @@ object AvifDecoder {
         return "avif" in header || "avis" in header || "mif1" in header
     }
 
-    fun decode(bytes: ByteArray): DecodedAvif? = runCatching {
-        val image = AvifImage.read(bytes)
+    fun decodeBuffer(bytes: ByteArray): DecodedAvifBuffer? = try {
+        val image = AvifImage.read(bytes, READER_FACTORY)
         val frame = image.firstFrame()
         val w = frame.width()
         val h = frame.height()
-        val pixels = frame.intPixels()
-        require(w > 0 && h > 0 && pixels.size == w * h) { "Invalid frame dimensions or pixel buffer" }
-        DecodedAvif(w, h, pixels)
-    }.getOrNull()
+        val pixels = frame.intPixelBuffer()
+        require(w > 0 && h > 0 && pixels.remaining() == w * h) {
+            "Invalid frame dimensions or pixel buffer"
+        }
+        DecodedAvifBuffer(w, h, pixels)
+    } catch (e: Throwable) {
+        if (e is VirtualMachineError && e !is OutOfMemoryError) throw e
+        if (e is OutOfMemoryError || isAvif(bytes)) {
+            System.err.println("AvifDecoder.decode failed (${bytes.size} bytes): ${e.javaClass.simpleName}: ${e.message}")
+        }
+        null
+    }
+
+    suspend fun decodeBufferCancellable(bytes: ByteArray): DecodedAvifBuffer? {
+        currentCoroutineContext().ensureActive()
+        return decodeSemaphore.withPermit {
+            currentCoroutineContext().ensureActive()
+            decodeBuffer(bytes)
+        }
+    }
+
+    fun decode(bytes: ByteArray): DecodedAvif? {
+        val decoded = decodeBuffer(bytes) ?: return null
+        val pixels = IntArray(decoded.width * decoded.height)
+        decoded.argbPixels.slice().get(pixels)
+        return DecodedAvif(decoded.width, decoded.height, pixels)
+    }
 }

@@ -1,7 +1,6 @@
 package com.comics8.core.app
 
 import com.comics8.core.i18n.AppStrings
-import com.comics8.core.image.ImageCacheRole
 import com.comics8.core.model.AppUpdateState
 import com.comics8.core.model.ReadDirection
 import com.comics8.core.model.ViewMode
@@ -15,11 +14,9 @@ interface PlatformHost {
     val localLibraryIndexFile: File
     fun materializeLocalRoots(): List<File>
 
-    fun clearImageMemory(role: ImageCacheRole)
+    fun clearImageMemory() {}
     fun cancelPendingImagePreviews() {}
     fun clearImageFailures() {}
-    fun preloadReaderImages(urls: List<String>) {}
-    fun evictReaderImage(url: String)
 
     fun pickLibraryFolder(): File? = null
     fun onLocalFolderAdded(path: String) {}

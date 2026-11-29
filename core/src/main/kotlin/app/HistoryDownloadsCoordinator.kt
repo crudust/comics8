@@ -1,6 +1,5 @@
 package com.comics8.core.app
 
-import com.comics8.core.image.ImageCacheRole
 import com.comics8.core.model.EpisodeItem
 import com.comics8.core.model.ReaderDomain
 import com.comics8.core.model.ReaderProgress
@@ -28,9 +27,6 @@ internal class HistoryDownloadsCoordinator(
     }
 
     fun openHistory() {
-        if (state.value.screen == AppScreen.Series) {
-            platform.clearImageMemory(ImageCacheRole.EPISODE)
-        }
         controller.readerSession.cancelReaderJob()
         controller.browseSearch.cancelEpisodeJob()
         state.update {
@@ -111,9 +107,6 @@ internal class HistoryDownloadsCoordinator(
         val toon = controller.toToonItem(item)
         if (state.value.screen == AppScreen.History) {
             controller.browseSearch.previousScreenBeforeSeries = AppScreen.History
-        }
-        if (platform.persistGlobalReaderDefaults) {
-            platform.clearImageMemory(ImageCacheRole.EPISODE)
         }
         controller.browseSearch.cancelEpisodeJob()
         controller.readerSession.cancelReaderJob()
@@ -314,9 +307,6 @@ internal class HistoryDownloadsCoordinator(
 
     fun openDownloads() {
         if (!state.value.writesDownloads) return
-        if (state.value.screen == AppScreen.Series) {
-            platform.clearImageMemory(ImageCacheRole.EPISODE)
-        }
         controller.readerSession.cancelReaderJob()
         controller.browseSearch.cancelEpisodeJob()
         state.update {

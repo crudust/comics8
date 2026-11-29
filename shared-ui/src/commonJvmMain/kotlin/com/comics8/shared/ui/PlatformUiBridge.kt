@@ -15,9 +15,7 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.request.maxBitmapSize
 import coil3.size.Size
-import com.comics8.core.image.ImageCacheRole
 import com.comics8.shared.image.THUMBNAIL_MAX_EDGE_PX
-import com.comics8.shared.image.imageCacheRole
 
 /**
  * Platform UI actions needed by shared composables (clipboard, toast notifications, external URLs).
@@ -57,7 +55,6 @@ fun PlatformBackHandler(
 @Composable
 fun ComicImage(
     url: String,
-    cacheRole: ImageCacheRole,
     contentDescription: String? = null,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
@@ -66,15 +63,12 @@ fun ComicImage(
     var isError by remember(url) { mutableStateOf(false) }
     val retryKey = if (isError) refreshEpoch else 0L
     val platformContext = LocalPlatformContext.current
-    val imageModel = remember(url, cacheRole, retryKey, platformContext) {
+    val imageModel = remember(url, retryKey, platformContext) {
         ImageRequest.Builder(platformContext)
             .crossfade(true)
             .data(url)
-            .imageCacheRole(cacheRole, url)
+            .maxBitmapSize(Size(THUMBNAIL_MAX_EDGE_PX, THUMBNAIL_MAX_EDGE_PX))
             .apply {
-                if (cacheRole != ImageCacheRole.READER) {
-                    maxBitmapSize(Size(THUMBNAIL_MAX_EDGE_PX, THUMBNAIL_MAX_EDGE_PX))
-                }
                 if (retryKey > 0L) {
                     memoryCachePolicy(CachePolicy.WRITE_ONLY)
                     diskCachePolicy(CachePolicy.WRITE_ONLY)

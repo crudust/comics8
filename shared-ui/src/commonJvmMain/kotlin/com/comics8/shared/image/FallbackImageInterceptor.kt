@@ -53,7 +53,7 @@ class FallbackImageInterceptor(
                 .data(candidate)
                 .apply {
                     extras[IsFallbackAttemptKey] = true
-                    // Keep the original memory cache key if the caller supplied one (role-partitioned).
+                    // Keep the original memory cache key if the caller supplied one (for example, tiled slices).
                     chain.request.memoryCacheKey?.let(::memoryCacheKey)
                 }
                 .build()

@@ -1,6 +1,5 @@
 package com.comics8.core.app
 
-import com.comics8.core.image.ImageCacheRole
 import com.comics8.core.model.ArtistRef
 import com.comics8.core.model.BrowseTab
 import com.comics8.core.model.EpisodeListingTotal
@@ -322,7 +321,6 @@ internal class BrowseSearchCoordinator(
         }
         lastViewedSeries = item
         platform.cancelPendingImagePreviews()
-        platform.clearImageMemory(ImageCacheRole.EPISODE)
         episodeJob?.cancel()
         val sortOrder = sourceSettings.episodeSortOrder(item.sourceId)
         state.update {
@@ -452,7 +450,6 @@ internal class BrowseSearchCoordinator(
 
     fun closeSeries() {
         platform.cancelPendingImagePreviews()
-        platform.clearImageMemory(ImageCacheRole.EPISODE)
         controller.readerSession.cancelReaderJob()
         episodeJob?.cancel()
         val current = state.value

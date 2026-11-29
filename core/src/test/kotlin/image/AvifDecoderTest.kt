@@ -1,6 +1,7 @@
 package com.comics8.core.image
 
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import java.io.File
 
@@ -21,9 +22,11 @@ class AvifDecoderTest {
     }
 
     @Test
-    fun returnsFalseForNonAvif() {
+    fun returnsNullForNonAvifAcrossBufferAndCancellableApis() = runBlocking {
         val pngBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
         assertThat(AvifDecoder.isAvif(pngBytes)).isFalse()
         assertThat(AvifDecoder.decode(pngBytes)).isNull()
+        assertThat(AvifDecoder.decodeBuffer(pngBytes)).isNull()
+        assertThat(AvifDecoder.decodeBufferCancellable(pngBytes)).isNull()
     }
 }

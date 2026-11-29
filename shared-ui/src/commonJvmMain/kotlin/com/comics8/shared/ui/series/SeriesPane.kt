@@ -39,7 +39,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.comics8.core.app.AppUiState
 import com.comics8.core.app.SharedAppController
-import com.comics8.core.image.ImageCacheRole
 import com.comics8.core.model.EpisodeItem
 import com.comics8.core.model.UpdateDates
 import com.comics8.shared.ui.ComicImage
@@ -192,7 +191,6 @@ fun EpisodeCard(
                 if (thumbUrl != null) {
                     ComicImage(
                         url = thumbUrl,
-                        cacheRole = ImageCacheRole.EPISODE,
                         contentDescription = episode.title,
                         contentScale = ContentScale.Crop,
                         refreshEpoch = refreshEpoch,

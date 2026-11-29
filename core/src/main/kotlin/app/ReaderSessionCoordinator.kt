@@ -1,7 +1,6 @@
 package com.comics8.core.app
 
 import com.comics8.core.i18n.I18n
-import com.comics8.core.image.ImageCacheRole
 import com.comics8.core.model.EpisodeItem
 import com.comics8.core.model.ReadDirection
 import com.comics8.core.model.ReaderDomain
@@ -82,7 +81,6 @@ internal class ReaderSessionCoordinator(
         pageDwellSyncJob = null
         controller.browseSearch.cancelEpisodeJob()
         platform.cancelPendingImagePreviews()
-        platform.clearImageMemory(ImageCacheRole.READER)
         val current = state.value
         val series = current.series
         if (series != null) {
@@ -213,7 +211,6 @@ internal class ReaderSessionCoordinator(
             flushPendingPageSave()
         }
         platform.cancelPendingImagePreviews()
-        platform.clearImageMemory(ImageCacheRole.READER)
         state.update {
             it.copy(
                 screen = AppScreen.Reader,
@@ -344,7 +341,6 @@ internal class ReaderSessionCoordinator(
             externalReaderSession = null
             readerJob?.cancel()
             state.value.series?.sourceId?.let { NetworkSourceRuntime.disconnect(it) }
-            platform.clearImageMemory(ImageCacheRole.READER)
             restoreAutoSwitchedViewMode()
             state.update {
                 it.copy(
@@ -366,7 +362,6 @@ internal class ReaderSessionCoordinator(
         flushPendingPageSave(triggerPushAfterSave = true)
         readerJob?.cancel()
         state.value.series?.sourceId?.let { NetworkSourceRuntime.disconnect(it) }
-        platform.clearImageMemory(ImageCacheRole.READER)
         val current = state.value
         lastViewedEpisode = current.currentEpisode
         val restoredMode = if (platform.autoSwitchWebtoonInReader) restoreAutoSwitchedViewMode() else current.viewMode
@@ -383,10 +378,6 @@ internal class ReaderSessionCoordinator(
                 viewMode = restoredMode,
             )
         }
-    }
-
-    fun evictReaderImage(url: String) {
-        platform.evictReaderImage(url)
     }
 
     fun toggleFullscreen() {
@@ -521,7 +512,7 @@ internal class ReaderSessionCoordinator(
 
     fun refreshReaderImages() {
         platform.clearImageFailures()
-        platform.clearImageMemory(ImageCacheRole.READER)
+        platform.clearImageMemory()
         state.update { it.copy(refreshEpoch = it.refreshEpoch + 1) }
         if (externalReaderSession != null) return
         val episode = state.value.currentEpisode ?: return
@@ -570,13 +561,6 @@ internal class ReaderSessionCoordinator(
                         readerError = null,
                     )
                 }
-                val effectivePage = state.value.currentEpisode?.lastReadPage ?: episode.lastReadPage
-                val targetPage = ReaderDomain.initialImagePage(effectivePage, images.size) ?: 0
-                val preloadUrls = images.subList(
-                    (targetPage - 1).coerceAtLeast(0),
-                    (targetPage + 3).coerceAtMost(images.size),
-                )
-                platform.preloadReaderImages(preloadUrls)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

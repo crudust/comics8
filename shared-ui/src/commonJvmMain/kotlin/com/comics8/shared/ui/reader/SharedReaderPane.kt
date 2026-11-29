@@ -50,6 +50,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,7 +74,6 @@ import coil3.request.SuccessResult
 import coil3.size.Size as CoilSize
 import com.comics8.core.app.AppUiState
 import com.comics8.core.app.SharedAppController
-import com.comics8.core.image.ImageCacheRole
 import com.comics8.core.model.DualSpread
 import com.comics8.core.model.ImageHalf
 import com.comics8.core.model.PageTapZone
@@ -86,7 +86,7 @@ import com.comics8.core.model.buildDualSpreads
 import com.comics8.core.model.buildSinglePageSlices
 import com.comics8.shared.image.READER_LONG_EDGE_PX
 import com.comics8.shared.image.READER_SHORT_EDGE_PX
-import com.comics8.shared.image.imageCacheRole
+import com.comics8.shared.image.ReaderCropRectCache
 import com.comics8.shared.image.readerImageSizing
 import com.comics8.shared.ui.components.EpisodeBoundaryPrompt
 import com.comics8.shared.ui.components.ErrorPane
@@ -146,6 +146,9 @@ fun SharedReaderPane(
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
+    DisposableEffect(state.currentEpisode?.wrId) {
+        onDispose { ReaderCropRectCache.clear() }
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -392,25 +395,6 @@ private fun SharedReaderScrollPane(
             if (listState.isScrollInProgress) {
                 controlsVisible = false
             }
-        }
-
-        LaunchedEffect(listState, state.readerImages) {
-            snapshotFlow { listState.firstVisibleItemIndex }
-                .distinctUntilChanged()
-                .collect { firstItem ->
-                    if (state.readerImages.isEmpty()) return@collect
-                    val firstImage = currentTiles.getOrNull(firstItem)?.imageIndex ?: return@collect
-                    val minKeep = (firstImage - 6).coerceAtLeast(0)
-                    val maxKeep = (firstImage + 10).coerceAtMost(state.readerImages.size - 1)
-                    for (i in 0 until minKeep) {
-                        val url = state.readerImages.getOrNull(i) ?: continue
-                        controller.evictReaderImage(url)
-                    }
-                    for (i in (maxKeep + 1) until state.readerImages.size) {
-                        val url = state.readerImages.getOrNull(i) ?: continue
-                        controller.evictReaderImage(url)
-                    }
-                }
         }
 
         zoomContainer(
@@ -764,7 +748,6 @@ private fun SharedReaderSinglePagePane(
             for ((imageIndex, targetUrl) in targets) {
                 val request = ImageRequest.Builder(platformContext)
                     .data(targetUrl)
-                    .imageCacheRole(ImageCacheRole.READER, targetUrl)
                     .readerImageSizing(readerMaxBitmapSize)
                     .build()
                 val result = imageLoader.execute(request)
@@ -941,7 +924,6 @@ private fun SharedReaderDualPagePane(
                 val result = imageLoader.execute(
                     ImageRequest.Builder(platformContext)
                         .data(url)
-                        .imageCacheRole(ImageCacheRole.READER, url)
                         .readerImageSizing(readerMaxBitmapSize)
                         .build(),
                 )
