@@ -86,17 +86,20 @@ fun ReaderImage(
         }
     }
     val imageModel = remember(effectiveUrl, half, tile, retryKey, maxBitmapSize, platformContext) {
+        val isTiled = tile != null && tile.tileCount > 1
         ImageRequest.Builder(platformContext)
             .data(effectiveUrl)
             .readerTile(tile)
-            .readerImageSizing(maxBitmapSize)
+            .readerImageSizing(maxBitmapSize, allowDiskCache = isTiled)
             .apply {
-                if (tile != null && tile.tileCount > 1) {
+                if (isTiled) {
                     memoryCacheKey(readerTileIdentity(effectiveUrl.toString(), tile))
                 }
                 if (retryKey > 0) {
                     memoryCachePolicy(CachePolicy.WRITE_ONLY)
-                    diskCachePolicy(CachePolicy.WRITE_ONLY)
+                    if (isTiled) {
+                        diskCachePolicy(CachePolicy.WRITE_ONLY)
+                    }
                     httpHeaders(
                         NetworkHeaders.Builder()
                             .set(ComicImageInterceptor.HEADER_RETRY_MODE, ComicImageInterceptor.RETRY_MODE_MANUAL)

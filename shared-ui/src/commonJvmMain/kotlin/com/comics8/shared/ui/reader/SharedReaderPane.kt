@@ -84,10 +84,10 @@ import com.comics8.core.model.SplitMode
 import com.comics8.core.model.ViewMode
 import com.comics8.core.model.buildDualSpreads
 import com.comics8.core.model.buildSinglePageSlices
-import com.comics8.shared.image.READER_LONG_EDGE_PX
-import com.comics8.shared.image.READER_SHORT_EDGE_PX
+import com.comics8.core.image.ReaderDecodeSizing
 import com.comics8.shared.image.ReaderCropRectCache
 import com.comics8.shared.image.readerImageSizing
+import com.comics8.shared.image.toCoilSize
 import com.comics8.shared.ui.components.EpisodeBoundaryPrompt
 import com.comics8.shared.ui.components.ErrorPane
 import com.comics8.shared.ui.components.LoadingPane
@@ -289,9 +289,7 @@ private fun SharedReaderScrollPane(
     ) {
         val contentWidthPx = (constraints.maxWidth * config.scrollContentWidthFraction).toInt().coerceAtLeast(1)
         val viewportHeightPx = constraints.maxHeight
-        val readerMaxBitmapSize = remember(contentWidthPx) {
-            CoilSize(contentWidthPx.coerceAtLeast(READER_SHORT_EDGE_PX), READER_LONG_EDGE_PX)
-        }
+        val readerMaxBitmapSize = rememberReaderMaxBitmapSize(constraints.maxWidth, constraints.maxHeight)
         val tiles = remember(state.readerImages.size, state.imageAspectRatios, contentWidthPx, viewportHeightPx) {
             ReaderTiles.buildScrollItems(
                 imageCount = state.readerImages.size,
@@ -735,10 +733,12 @@ private fun SharedReaderSinglePagePane(
     val platformContext = LocalPlatformContext.current
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val readerMaxBitmapSize = remember(constraints.maxWidth) {
-            CoilSize(constraints.maxWidth.coerceAtLeast(READER_SHORT_EDGE_PX), READER_LONG_EDGE_PX)
-        }
-        LaunchedEffect(pagerState.currentPage, state.readerImages) {
+        val readerMaxBitmapSize = rememberReaderMaxBitmapSize(
+            constraints.maxWidth,
+            constraints.maxHeight,
+            isSplitSpread = splitWidePages,
+        )
+        LaunchedEffect(pagerState.currentPage, state.readerImages, readerMaxBitmapSize) {
             val imageLoader = SingletonImageLoader.get(platformContext)
             val targets = config.singlePreloadOffsets.mapNotNull { offset ->
                 val nextSlice = currentSlices.getOrNull(pagerState.currentPage + offset) ?: return@mapNotNull null
@@ -903,10 +903,8 @@ private fun SharedReaderDualPagePane(
     val platformContext = LocalPlatformContext.current
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val readerMaxBitmapSize = remember(constraints.maxWidth) {
-            CoilSize(constraints.maxWidth.coerceAtLeast(READER_SHORT_EDGE_PX), READER_LONG_EDGE_PX)
-        }
-        LaunchedEffect(pagerState.currentPage, state.readerImages) {
+        val readerMaxBitmapSize = rememberReaderMaxBitmapSize(constraints.maxWidth, constraints.maxHeight)
+        LaunchedEffect(pagerState.currentPage, state.readerImages, readerMaxBitmapSize) {
             val imageLoader = SingletonImageLoader.get(platformContext)
             val targets = config.dualPreloadOffsets.flatMap { offset ->
                 when (val nextSpread = currentSpreads.getOrNull(pagerState.currentPage + offset)) {
@@ -1322,4 +1320,17 @@ private fun SharedReaderFooter(
             }
         }
     }
+}
+
+@Composable
+private fun rememberReaderMaxBitmapSize(
+    viewportWidthPx: Int,
+    viewportHeightPx: Int,
+    isSplitSpread: Boolean = false,
+): CoilSize = remember(viewportWidthPx, viewportHeightPx, isSplitSpread) {
+    ReaderDecodeSizing.axisBounds(
+        displayWidthPx = viewportWidthPx,
+        displayHeightPx = viewportHeightPx,
+        isSplitSpread = isSplitSpread,
+    ).toCoilSize()
 }

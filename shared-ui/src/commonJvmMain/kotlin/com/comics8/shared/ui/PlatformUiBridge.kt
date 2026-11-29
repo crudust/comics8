@@ -15,7 +15,7 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.request.maxBitmapSize
 import coil3.size.Size
-import com.comics8.shared.image.THUMBNAIL_MAX_EDGE_PX
+import com.comics8.core.image.ImageCacheConfig
 
 /**
  * Platform UI actions needed by shared composables (clipboard, toast notifications, external URLs).
@@ -67,7 +67,7 @@ fun ComicImage(
         ImageRequest.Builder(platformContext)
             .crossfade(true)
             .data(url)
-            .maxBitmapSize(Size(THUMBNAIL_MAX_EDGE_PX, THUMBNAIL_MAX_EDGE_PX))
+            .maxBitmapSize(Size(ImageCacheConfig.THUMBNAIL_MAX_EDGE_PX, ImageCacheConfig.THUMBNAIL_MAX_EDGE_PX))
             .apply {
                 if (retryKey > 0L) {
                     memoryCachePolicy(CachePolicy.WRITE_ONLY)

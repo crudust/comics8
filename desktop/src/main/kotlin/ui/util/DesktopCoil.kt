@@ -4,6 +4,7 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.memory.MemoryCache
+import com.comics8.core.image.ImageCacheConfig
 import com.comics8.core.network.ImageFallbacks
 import com.comics8.core.source.SourceRegistry
 import com.comics8.core.source.local.CoverThumbCache
@@ -14,20 +15,18 @@ import com.comics8.shared.image.SkiaThumbEncoder
 import com.comics8.shared.image.buildComicsImageLoader
 import okhttp3.OkHttpClient
 import java.io.File
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 object DesktopCoil {
     private const val MEMORY_MAX_BYTES = 320L * 1024L * 1024L
-    private const val DISK_CACHE_MAX_BYTES = 400L * 1024L * 1024L
     private val cacheRoot = File(System.getProperty("user.home"), ".comics8/cache")
     private val singletonRegistered = AtomicBoolean(false)
 
     val coverThumbs = CoverThumbCache(
         File(System.getProperty("user.home"), ".comics8/thumbs"),
         SkiaThumbEncoder,
-        maxSizeBytes = 300L * 1024L * 1024L,
-        targetSizeBytes = 240L * 1024L * 1024L,
+        maxSizeBytes = ImageCacheConfig.THUMBNAIL_DISK_CACHE_MAX_BYTES,
+        targetSizeBytes = ImageCacheConfig.THUMBNAIL_DISK_CACHE_TARGET_BYTES,
     )
 
     val memoryCache: MemoryCache = MemoryCache.Builder()
@@ -35,27 +34,14 @@ object DesktopCoil {
         .build()
 
     @Volatile
-    private var defaultHttpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .build()
-
-    @Volatile
-    private var registry: SourceRegistry? = null
-
-    @Volatile
-    var imageLoader: ImageLoader = createImageLoader(
-        httpClient = defaultHttpClient,
-        registry = SourceRegistry(),
-    )
-        private set
+    private var imageLoader: ImageLoader? = null
 
     fun createImageLoader(
         httpClient: OkHttpClient,
         registry: SourceRegistry,
         readerCacheDir: File = File(cacheRoot, "network_reader"),
         diskCacheDir: File = File(cacheRoot, "coil"),
-        diskCacheMaxBytes: Long = DISK_CACHE_MAX_BYTES,
+        diskCacheMaxBytes: Long = ImageCacheConfig.THUMBNAIL_DISK_CACHE_MAX_BYTES,
         memoryCache: MemoryCache = this.memoryCache,
         coverThumbs: CoverThumbCache = this.coverThumbs,
     ): ImageLoader =
@@ -75,15 +61,13 @@ object DesktopCoil {
         )
 
     fun configure(httpClient: OkHttpClient, registry: SourceRegistry) {
-        this.defaultHttpClient = httpClient
-        this.registry = registry
         val previous = this.imageLoader
-        this.imageLoader = createImageLoader(httpClient = httpClient, registry = registry)
+        val next = createImageLoader(httpClient = httpClient, registry = registry)
+        this.imageLoader = next
         if (singletonRegistered.compareAndSet(false, true)) {
-            SingletonImageLoader.setSafe { this.imageLoader }
-        } else {
-            previous.shutdown()
+            SingletonImageLoader.setSafe { this.imageLoader ?: next }
         }
+        previous?.shutdown()
     }
 
     fun clearMemory() {
@@ -99,11 +83,10 @@ object DesktopCoil {
         coverThumbs.clearFailures()
     }
 
-    fun cancelPendingPreviews() = Unit
-
     fun close() {
         memoryCache.clear()
         ReaderCropRectCache.clear()
-        imageLoader.shutdown()
+        imageLoader?.shutdown()
+        imageLoader = null
     }
 }

@@ -1,5 +1,6 @@
 package com.comics8.core.source.local
 
+import com.comics8.core.image.ImageCacheConfig
 import com.comics8.core.source.FileRevision
 import java.io.File
 import java.security.MessageDigest
@@ -14,8 +15,8 @@ class CoverThumbCache(
     private val encoder: ThumbEncoder,
     private val longEdgePx: Int = 320,
     private val quality: Int = 80,
-    private val maxSizeBytes: Long = 100L * 1024L * 1024L,
-    private val targetSizeBytes: Long = maxSizeBytes * 4L / 5L,
+    private val maxSizeBytes: Long = ImageCacheConfig.THUMBNAIL_DISK_CACHE_MAX_BYTES,
+    private val targetSizeBytes: Long = ImageCacheConfig.THUMBNAIL_DISK_CACHE_TARGET_BYTES,
     private val evictionInterval: Int = 32,
 ) {
     private val locks = Array(16) { ReentrantLock() }

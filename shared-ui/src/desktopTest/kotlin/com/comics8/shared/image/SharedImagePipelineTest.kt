@@ -7,10 +7,13 @@ import coil3.decode.DataSource
 import coil3.fetch.SourceFetchResult
 import coil3.memory.MemoryCache
 import coil3.request.Options
+import coil3.request.CachePolicy
 import coil3.request.SuccessResult
 import coil3.request.maxBitmapSize
 import coil3.size.Size
 import coil3.toUri
+import com.comics8.core.image.ImageCacheConfig
+import com.comics8.core.image.ReaderDecodeSizing
 import com.comics8.core.model.ImageTile
 import com.comics8.core.source.LocalImageUri
 import com.comics8.core.source.local.CoverThumbCache
@@ -52,26 +55,26 @@ class SharedImagePipelineTest {
             val thumbResult = loader.execute(
                 coil3.request.ImageRequest.Builder(PlatformContext.INSTANCE)
                     .data(url)
-                    .maxBitmapSize(Size(THUMBNAIL_MAX_EDGE_PX, THUMBNAIL_MAX_EDGE_PX))
+                    .maxBitmapSize(Size(ImageCacheConfig.THUMBNAIL_MAX_EDGE_PX, ImageCacheConfig.THUMBNAIL_MAX_EDGE_PX))
                     .build(),
             ) as SuccessResult
-            assertThat(thumbResult.image.height).isEqualTo(THUMBNAIL_MAX_EDGE_PX)
+            assertThat(thumbResult.image.height).isEqualTo(ImageCacheConfig.THUMBNAIL_MAX_EDGE_PX)
 
             val firstReaderResult = loader.execute(
                 coil3.request.ImageRequest.Builder(PlatformContext.INSTANCE)
                     .data(url)
-                    .readerImageSizing(Size(READER_SHORT_EDGE_PX, READER_LONG_EDGE_PX))
+                    .readerImageSizing(Size(ReaderDecodeSizing.DEFAULT_SHORT_EDGE_PX, ReaderDecodeSizing.LONG_EDGE_PX))
                     .build(),
             ) as SuccessResult
             assertThat(firstReaderResult.dataSource).isNotEqualTo(DataSource.MEMORY_CACHE)
             assertThat(firstReaderResult.image.shareable).isTrue()
-            assertThat(firstReaderResult.image.width).isEqualTo(READER_SHORT_EDGE_PX)
+            assertThat(firstReaderResult.image.width).isEqualTo(ReaderDecodeSizing.DEFAULT_SHORT_EDGE_PX)
             assertThat(firstReaderResult.image.height).isEqualTo(2700)
 
             val cachedReaderResult = loader.execute(
                 coil3.request.ImageRequest.Builder(PlatformContext.INSTANCE)
                     .data(url)
-                    .readerImageSizing(Size(READER_SHORT_EDGE_PX, READER_LONG_EDGE_PX))
+                    .readerImageSizing(Size(ReaderDecodeSizing.DEFAULT_SHORT_EDGE_PX, ReaderDecodeSizing.LONG_EDGE_PX))
                     .build(),
             ) as SuccessResult
             assertThat(cachedReaderResult.dataSource).isEqualTo(DataSource.MEMORY_CACHE)
@@ -178,5 +181,22 @@ class SharedImagePipelineTest {
         } finally {
             loader.shutdown()
         }
+    }
+
+    @Test
+    fun readerImageSizingDisablesDiskCacheByDefaultAndAllowsItForTiledStrips() {
+        val normalRequest = coil3.request.ImageRequest.Builder(PlatformContext.INSTANCE)
+            .data("https://example.com/page1.jpg")
+            .readerImageSizing(Size(ReaderDecodeSizing.DEFAULT_SHORT_EDGE_PX, ReaderDecodeSizing.LONG_EDGE_PX))
+            .build()
+        assertThat(normalRequest.diskCachePolicy).isEqualTo(CachePolicy.DISABLED)
+        assertThat(normalRequest.memoryCachePolicy).isEqualTo(CachePolicy.ENABLED)
+
+        val tiledRequest = coil3.request.ImageRequest.Builder(PlatformContext.INSTANCE)
+            .data("https://example.com/strip.jpg")
+            .readerImageSizing(Size(ReaderDecodeSizing.DEFAULT_SHORT_EDGE_PX, ReaderDecodeSizing.LONG_EDGE_PX), allowDiskCache = true)
+            .build()
+        assertThat(tiledRequest.diskCachePolicy).isEqualTo(CachePolicy.ENABLED)
+        assertThat(tiledRequest.memoryCachePolicy).isEqualTo(CachePolicy.ENABLED)
     }
 }

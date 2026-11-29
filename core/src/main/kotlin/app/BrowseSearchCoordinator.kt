@@ -320,7 +320,6 @@ internal class BrowseSearchCoordinator(
             previousScreenBeforeSeries = currentScreen
         }
         lastViewedSeries = item
-        platform.cancelPendingImagePreviews()
         episodeJob?.cancel()
         val sortOrder = sourceSettings.episodeSortOrder(item.sourceId)
         state.update {
@@ -449,7 +448,6 @@ internal class BrowseSearchCoordinator(
     }
 
     fun closeSeries() {
-        platform.cancelPendingImagePreviews()
         controller.readerSession.cancelReaderJob()
         episodeJob?.cancel()
         val current = state.value

@@ -58,10 +58,6 @@ class DesktopViewModel(
             DesktopCoil.clearMemory()
         }
 
-        override fun cancelPendingImagePreviews() {
-            DesktopCoil.cancelPendingPreviews()
-        }
-
         override fun clearImageFailures() {
             DesktopCoil.clearFailures()
         }

@@ -1,0 +1,13 @@
+package com.comics8.core.image
+
+/**
+ * Shared image disk-cache sizing constants for both Android and Desktop.
+ *
+ * Thumbnail disk caches (Coil HTTP disk cache and local/network [CoverThumbCache]) share the same
+ * 100MB hard cap / 80MB trim target because reader page images are kept memory-only by default.
+ */
+object ImageCacheConfig {
+    const val THUMBNAIL_DISK_CACHE_MAX_BYTES: Long = 100L * 1024L * 1024L
+    const val THUMBNAIL_DISK_CACHE_TARGET_BYTES: Long = 80L * 1024L * 1024L
+    const val THUMBNAIL_MAX_EDGE_PX: Int = 480
+}

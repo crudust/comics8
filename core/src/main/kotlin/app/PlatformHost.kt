@@ -15,7 +15,6 @@ interface PlatformHost {
     fun materializeLocalRoots(): List<File>
 
     fun clearImageMemory() {}
-    fun cancelPendingImagePreviews() {}
     fun clearImageFailures() {}
 
     fun pickLibraryFolder(): File? = null

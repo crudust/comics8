@@ -2,6 +2,7 @@ package com.comics8.shared.image
 
 import coil3.Extras
 import coil3.decode.DecodeUtils
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.Options
 import coil3.request.maxBitmapSize
@@ -9,15 +10,14 @@ import coil3.size.Dimension
 import coil3.size.Precision
 import coil3.size.Scale
 import coil3.size.Size
+import com.comics8.core.image.ReaderDecodeSizing
 import com.comics8.core.model.CropRect
 import com.comics8.core.model.ImageHalf
 import com.comics8.core.model.ImageTile
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
-const val READER_SHORT_EDGE_PX = 1800
-const val READER_LONG_EDGE_PX = 16384
-const val THUMBNAIL_MAX_EDGE_PX = 480
+fun ReaderDecodeSizing.DecodeBounds.toCoilSize(): Size = Size(maxWidthPx, maxHeightPx)
 
 /** Marks a request as one vertical slice of [ImageTile] instead of the whole page image. */
 val ReaderTileKey: Extras.Key<ImageTile?> = Extras.Key(null)
@@ -37,16 +37,20 @@ fun ImageRequest.Builder.readerTile(tile: ImageTile?): ImageRequest.Builder = ap
 }
 
 /**
- * Decode caps for reader images: nothing is upscaled, the short edge is bounded by the viewport
- * width (at least [READER_SHORT_EDGE_PX]) and the long edge by [READER_LONG_EDGE_PX].
+ * Decode caps and cache policy for reader images: nothing is upscaled, bounds come from
+ * [ReaderDecodeSizing], and normal reader pages stay memory-only (skipping Coil disk cache)
+ * so they do not evict thumbnails. Multi-tile strips opt into [allowDiskCache] so sibling
+ * slices reuse the downloaded source without re-fetching it over HTTP.
  */
 fun ImageRequest.Builder.readerImageSizing(
     maxBitmapSize: Size,
+    allowDiskCache: Boolean = false,
 ): ImageRequest.Builder =
     size(Size.ORIGINAL)
         .scale(Scale.FIT)
         .precision(Precision.INEXACT)
         .maxBitmapSize(maxBitmapSize)
+        .diskCachePolicy(if (allowDiskCache) CachePolicy.ENABLED else CachePolicy.DISABLED)
 
 /** Computes the downsampled target bitmap dimensions honoring [Options.size], [Options.scale], and [Options.maxBitmapSize]. */
 fun computeTargetBitmapSize(

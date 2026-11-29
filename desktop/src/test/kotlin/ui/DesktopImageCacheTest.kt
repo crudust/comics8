@@ -28,8 +28,7 @@ import com.comics8.core.source.SourceRegistry
 import com.comics8.core.source.local.CoverThumbCache
 import com.comics8.core.source.local.ZipImageUri
 import com.comics8.desktop.ui.util.DesktopCoil
-import com.comics8.shared.image.READER_LONG_EDGE_PX
-import com.comics8.shared.image.READER_SHORT_EDGE_PX
+import com.comics8.core.image.ReaderDecodeSizing
 import com.comics8.shared.image.SkiaThumbEncoder
 import com.comics8.shared.image.readerImageSizing
 import com.google.common.truth.Truth.assertThat
@@ -133,12 +132,12 @@ class DesktopImageCacheTest {
                 val result = loader.execute(
                     ImageRequest.Builder(PlatformContext.INSTANCE)
                         .data(bytes)
-                        .readerImageSizing(Size(READER_SHORT_EDGE_PX, READER_LONG_EDGE_PX))
+                        .readerImageSizing(Size(ReaderDecodeSizing.DEFAULT_SHORT_EDGE_PX, ReaderDecodeSizing.LONG_EDGE_PX))
                         .build(),
                 )
                 assertThat(result).isInstanceOf(SuccessResult::class.java)
                 val success = result as SuccessResult
-                assertThat(success.image.width).isEqualTo(READER_SHORT_EDGE_PX)
+                assertThat(success.image.width).isEqualTo(ReaderDecodeSizing.DEFAULT_SHORT_EDGE_PX)
                 assertThat(success.image.height).isEqualTo(2546)
                 assertThat(success.image.shareable).isTrue()
 
@@ -164,7 +163,7 @@ class DesktopImageCacheTest {
             val readerResult = loader.execute(
                 ImageRequest.Builder(PlatformContext.INSTANCE)
                     .data(bytes)
-                    .readerImageSizing(Size(READER_SHORT_EDGE_PX, READER_LONG_EDGE_PX))
+                    .readerImageSizing(Size(ReaderDecodeSizing.DEFAULT_SHORT_EDGE_PX, ReaderDecodeSizing.LONG_EDGE_PX))
                     .build(),
             ) as SuccessResult
             assertThat(readerResult.image.width).isEqualTo(200)
@@ -228,7 +227,7 @@ class DesktopImageCacheTest {
             val result = loader.execute(
                 ImageRequest.Builder(PlatformContext.INSTANCE)
                     .data(origUrl)
-                    .readerImageSizing(Size(READER_SHORT_EDGE_PX, READER_LONG_EDGE_PX))
+                    .readerImageSizing(Size(ReaderDecodeSizing.DEFAULT_SHORT_EDGE_PX, ReaderDecodeSizing.LONG_EDGE_PX))
                     .build(),
             )
             assertThat(result).isInstanceOf(SuccessResult::class.java)
@@ -289,7 +288,7 @@ class DesktopImageCacheTest {
             val autoResult = loader.execute(
                 ImageRequest.Builder(PlatformContext.INSTANCE)
                     .data(origUrl)
-                    .readerImageSizing(Size(READER_SHORT_EDGE_PX, READER_LONG_EDGE_PX))
+                    .readerImageSizing(Size(ReaderDecodeSizing.DEFAULT_SHORT_EDGE_PX, ReaderDecodeSizing.LONG_EDGE_PX))
                     .build(),
             )
             assertThat(autoResult).isInstanceOf(ErrorResult::class.java)
@@ -300,7 +299,7 @@ class DesktopImageCacheTest {
             val manualResult = loader.execute(
                 ImageRequest.Builder(PlatformContext.INSTANCE)
                     .data(origUrl)
-                    .readerImageSizing(Size(READER_SHORT_EDGE_PX, READER_LONG_EDGE_PX))
+                    .readerImageSizing(Size(ReaderDecodeSizing.DEFAULT_SHORT_EDGE_PX, ReaderDecodeSizing.LONG_EDGE_PX))
                     .memoryCachePolicy(CachePolicy.WRITE_ONLY)
                     .diskCachePolicy(CachePolicy.WRITE_ONLY)
                     .httpHeaders(

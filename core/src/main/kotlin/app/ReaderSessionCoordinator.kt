@@ -80,7 +80,6 @@ internal class ReaderSessionCoordinator(
         pageDwellSyncJob?.cancel()
         pageDwellSyncJob = null
         controller.browseSearch.cancelEpisodeJob()
-        platform.cancelPendingImagePreviews()
         val current = state.value
         val series = current.series
         if (series != null) {
@@ -210,7 +209,6 @@ internal class ReaderSessionCoordinator(
         } else if (current.screen == AppScreen.Reader) {
             flushPendingPageSave()
         }
-        platform.cancelPendingImagePreviews()
         state.update {
             it.copy(
                 screen = AppScreen.Reader,

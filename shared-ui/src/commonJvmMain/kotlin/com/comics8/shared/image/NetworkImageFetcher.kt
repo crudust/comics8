@@ -38,7 +38,8 @@ class NetworkImageFetcher(
 ) : Fetcher {
     override suspend fun fetch(): SourceFetchResult {
         currentCoroutineContext().ensureActive()
-        val forceRetry = options.diskCachePolicy == CachePolicy.WRITE_ONLY
+        val forceRetry = options.diskCachePolicy == CachePolicy.WRITE_ONLY ||
+            options.memoryCachePolicy == CachePolicy.WRITE_ONLY
         return runInterruptible(Dispatchers.IO) {
             val previewSpec = PreviewImageResolver.resolve(url, refreshNetworkRevision = true)
             val ref = NetworkImageUri.parse(url)
