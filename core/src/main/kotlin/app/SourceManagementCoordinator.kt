@@ -98,12 +98,7 @@ internal class SourceManagementCoordinator(
     }
 
     fun openAddSourceSheet() {
-        state.update {
-            it.copy(
-                showAddSourceSheet = true,
-                showRemoveSourceSheet = false,
-            )
-        }
+        state.update { it.copy(showAddSourceSheet = true) }
     }
 
     fun dismissAddSourceSheet() {
@@ -169,6 +164,23 @@ internal class SourceManagementCoordinator(
         }
     }
 
+    private fun replaceRegisteredSource(
+        source: ComicSource,
+        replaceId: String = source.id,
+        addToInstalled: Boolean = false,
+        requireAdd: Boolean = false,
+        failureMessage: String = "소스를 등록할 수 없습니다",
+    ) {
+        val registry = repository.sourceRegistry()
+        registry.remove(replaceId)
+        val added = registry.add(source)
+        if (requireAdd) check(added) { failureMessage }
+        if (addToInstalled) {
+            sourceSettings.setInstalledIds(sourceSettings.installedIds() + source.id)
+        }
+        controller.browseSearch.clearCatalogCache(replaceId)
+    }
+
     fun registerNetworkConnection() {
         val current = state.value
         val draft = current.networkDraft ?: return
@@ -180,11 +192,12 @@ internal class SourceManagementCoordinator(
                     controller.networkSourceStore.save(valid)
                     controller.networkSourceStore.createSource(valid)
                 }
-                val registry = repository.sourceRegistry()
-                registry.remove(source.id)
-                check(registry.add(source)) { "연결을 등록할 수 없습니다" }
-                sourceSettings.setInstalledIds(sourceSettings.installedIds() + source.id)
-                controller.browseSearch.clearCatalogCache(source.id)
+                replaceRegisteredSource(
+                    source = source,
+                    addToInstalled = true,
+                    requireAdd = true,
+                    failureMessage = "연결을 등록할 수 없습니다",
+                )
                 closeNetworkSourceDialog()
                 setActiveSource(source.id)
             } catch (e: CancellationException) {
@@ -195,15 +208,6 @@ internal class SourceManagementCoordinator(
                 }
             }
         }
-    }
-
-    fun openRemoveSourceSheet() {
-        if (state.value.installedSources.none { it.id != WorkId.LOCAL_SOURCE }) return
-        state.update { it.copy(showRemoveSourceSheet = true, showAddSourceSheet = false) }
-    }
-
-    fun closeRemoveSourceSheet() {
-        state.update { it.copy(showRemoveSourceSheet = false) }
     }
 
     fun dismissSourceError() {
@@ -220,11 +224,12 @@ internal class SourceManagementCoordinator(
                 val source = withContext(Dispatchers.IO) {
                     controller.jsPackStore.ingest(script, fileName)
                 }
-                val registry = repository.sourceRegistry()
-                registry.remove(source.id)
-                check(registry.add(source)) { "failed to register ${source.id}" }
-                sourceSettings.setInstalledIds(sourceSettings.installedIds() + source.id)
-                controller.browseSearch.clearCatalogCache(source.id)
+                replaceRegisteredSource(
+                    source = source,
+                    addToInstalled = true,
+                    requireAdd = true,
+                    failureMessage = "failed to register ${source.id}",
+                )
                 dismissAddSourceSheet()
                 setActiveSource(source.id)
             } catch (e: CancellationException) {
@@ -245,7 +250,6 @@ internal class SourceManagementCoordinator(
         repository.sourceRegistry().remove(id)
         sourceSettings.setEnabled(id, false)
         controller.browseSearch.clearCatalogCache(id)
-        closeRemoveSourceSheet()
         if (state.value.activeSourceId == id) {
             applyActiveSource(WorkId.LOCAL_SOURCE, loadListing = true)
         } else {
@@ -257,17 +261,6 @@ internal class SourceManagementCoordinator(
                 )
             }
         }
-    }
-
-    fun removeActiveSource() {
-        val id = state.value.activeSourceId ?: return
-        if (id == WorkId.LOCAL_SOURCE) return
-        uninstallSource(id)
-    }
-
-    fun requestRemoveSource(sourceId: String) {
-        if (sourceId == WorkId.LOCAL_SOURCE) return
-        uninstallSource(sourceId)
     }
 
     fun requestRemoveSource(source: ComicSource) {
@@ -292,11 +285,7 @@ internal class SourceManagementCoordinator(
                     controller.networkSourceStore.save(v)
                     v
                 }
-                val newSource = controller.networkSourceStore.createSource(valid)
-                val registry = repository.sourceRegistry()
-                registry.remove(valid.id)
-                registry.add(newSource)
-                controller.browseSearch.clearCatalogCache(valid.id)
+                replaceRegisteredSource(controller.networkSourceStore.createSource(valid), replaceId = valid.id)
                 state.update {
                     it.copy(
                         installedSources = repository.installedSources(),
@@ -332,10 +321,7 @@ internal class SourceManagementCoordinator(
                     controller.jsPackStore.copy(sourceId, s.hostApiLevel, bytes)
                     s
                 }
-                val registry = repository.sourceRegistry()
-                registry.remove(sourceId)
-                registry.add(source)
-                controller.browseSearch.clearCatalogCache(sourceId)
+                replaceRegisteredSource(source, replaceId = sourceId)
                 state.update {
                     it.copy(
                         installedSources = repository.installedSources(),
@@ -410,41 +396,31 @@ internal class SourceManagementCoordinator(
         )
     }
 
-    fun reorderStorageSources(fromIndex: Int, toIndex: Int) {
+    private fun reorderSources(fromIndex: Int, toIndex: Int, reorderStorage: Boolean) {
         val current = state.value.installedSources
-        val networkStorage = current.filter { it.resolveSourceType().isStorage && it.id != WorkId.LOCAL_SOURCE }
-        if (fromIndex !in networkStorage.indices || toIndex !in networkStorage.indices) return
-        val mutable = networkStorage.toMutableList()
-        val moved = mutable.removeAt(fromIndex)
-        mutable.add(toIndex, moved)
-
-        val online = current.filterNot { it.resolveSourceType().isStorage }
-        val newIds = linkedSetOf<String>().apply {
-            add(WorkId.LOCAL_SOURCE)
-            mutable.forEach { add(it.id) }
-            online.forEach { add(it.id) }
-        }
-        sourceSettings.setInstalledIds(newIds)
-        state.update { it.copy(installedSources = repository.installedSources()) }
-    }
-
-    fun reorderOnlineSources(fromIndex: Int, toIndex: Int) {
-        val current = state.value.installedSources
-        val online = current.filterNot { it.resolveSourceType().isStorage }
-        if (fromIndex !in online.indices || toIndex !in online.indices) return
-        val mutable = online.toMutableList()
-        val moved = mutable.removeAt(fromIndex)
-        mutable.add(toIndex, moved)
-
         val storage = current.filter { it.resolveSourceType().isStorage && it.id != WorkId.LOCAL_SOURCE }
+        val online = current.filterNot { it.resolveSourceType().isStorage }
+        val target = (if (reorderStorage) storage else online).toMutableList()
+        if (fromIndex !in target.indices || toIndex !in target.indices) return
+        val moved = target.removeAt(fromIndex)
+        target.add(toIndex, moved)
+
+        val finalStorage = if (reorderStorage) target else storage
+        val finalOnline = if (reorderStorage) online else target
         val newIds = linkedSetOf<String>().apply {
             add(WorkId.LOCAL_SOURCE)
-            storage.forEach { add(it.id) }
-            mutable.forEach { add(it.id) }
+            finalStorage.forEach { add(it.id) }
+            finalOnline.forEach { add(it.id) }
         }
         sourceSettings.setInstalledIds(newIds)
         state.update { it.copy(installedSources = repository.installedSources()) }
     }
+
+    fun reorderStorageSources(fromIndex: Int, toIndex: Int) =
+        reorderSources(fromIndex, toIndex, reorderStorage = true)
+
+    fun reorderOnlineSources(fromIndex: Int, toIndex: Int) =
+        reorderSources(fromIndex, toIndex, reorderStorage = false)
 
     fun getSourceEpisodeSortOrder(sourceId: String): EpisodeSortOrder =
         sourceSettings.episodeSortOrder(sourceId)

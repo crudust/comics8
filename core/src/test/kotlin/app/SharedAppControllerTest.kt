@@ -58,6 +58,7 @@ class SharedAppControllerTest {
     private lateinit var sourceSettings: StoredSourceSettings
     private lateinit var registry: SourceRegistry
     private lateinit var controller: SharedAppController
+    private var trimImageMemoryCalls: Int = 0
 
     @Before
     fun setUp() {
@@ -78,11 +79,15 @@ class SharedAppControllerTest {
             isSourceEnabled = { sourceSettings.isEnabled(it) },
             installedIds = { sourceSettings.installedIds() },
         )
+        trimImageMemoryCalls = 0
         val platform = object : PlatformHost {
             override val prefs = this@SharedAppControllerTest.prefs
             override val sourceSettings = this@SharedAppControllerTest.sourceSettings
             override val localLibraryIndexFile = File(tempDir, "local.json")
             override fun materializeLocalRoots() = emptyList<File>()
+            override fun trimImageMemory() {
+                trimImageMemoryCalls++
+            }
             override val appVersionName = "1.0.0"
             override val appVersionCode = 1
             override suspend fun checkForAppUpdate(serverUrl: String, strings: AppStrings) =
@@ -124,9 +129,11 @@ class SharedAppControllerTest {
         val withImages = withTimeout(5_000) { controller.state.first { it.readerImages.isNotEmpty() } }
         assertThat(withImages.readerImages).containsExactly("https://example.com/1.jpg")
 
-        // Wide webtoon strip triggers auto switch from AUTO -> SCROLL
+        // Wide webtoon strip resolves AUTO -> effective SCROLL with toast without mutating viewMode
         controller.recordImageAspectRatio(0, 800, 3000)
-        assertThat(controller.state.value.viewMode).isEqualTo(ViewMode.SCROLL)
+        assertThat(controller.state.value.viewMode).isEqualTo(ViewMode.AUTO)
+        assertThat(controller.state.value.effectiveViewMode).isEqualTo(ViewMode.SCROLL)
+        assertThat(controller.state.value.readerToastMessage).isNotNull()
 
         // goBack steps Reader -> Series -> Browse
         assertThat(controller.goBack()).isTrue()
@@ -352,6 +359,27 @@ class SharedAppControllerTest {
     }
 
     @Test
+    fun closeReaderTrimsImageMemoryForStandardAndExternalSessions() = runBlocking {
+        val loaded = withTimeout(5_000) { controller.state.first { it.items.isNotEmpty() } }
+        val series = loaded.items.first()
+        controller.openSeries(series)
+        val withEps = withTimeout(5_000) { controller.state.first { it.episodes.size == 2 } }
+
+        controller.openEpisode(withEps.episodes.first())
+        withTimeout(5_000) { controller.state.first { it.readerImages.isNotEmpty() } }
+        assertThat(trimImageMemoryCalls).isEqualTo(0)
+
+        controller.closeReader()
+        assertThat(trimImageMemoryCalls).isEqualTo(1)
+
+        val externalEp = EpisodeItem("ext-1", "External", null, null, "file:///tmp/ext.cbz")
+        controller.openExternalReaderSession(externalEp) { listOf("https://example.com/1.jpg") }
+        withTimeout(5_000) { controller.state.first { it.screen == AppScreen.Reader && it.readerImages.isNotEmpty() } }
+        controller.closeReader()
+        assertThat(trimImageMemoryCalls).isEqualTo(2)
+    }
+
+    @Test
     fun readerDwellSyncRespectsDwellCooldownAndBackgroundFlush() = runBlocking {
         val deltaPayloads = CopyOnWriteArrayList<JSONObject>()
         val okClient = OkHttpClient.Builder()
@@ -521,7 +549,6 @@ class SharedAppControllerTest {
             override val sourceSettings = this@SharedAppControllerTest.sourceSettings
             override val localLibraryIndexFile = File(tempDir, "local-persist.json")
             override fun materializeLocalRoots() = emptyList<File>()
-            override val persistGlobalReaderDefaults = true
             override val appVersionName = "1.0.0"
             override val appVersionCode = 1
             override suspend fun checkForAppUpdate(serverUrl: String, strings: AppStrings) =
@@ -547,6 +574,54 @@ class SharedAppControllerTest {
             assertThat(persistentController.state.value.viewportHeightDp).isEqualTo(420)
         } finally {
             persistentController.close()
+        }
+    }
+
+    @Test
+    fun globalReaderDefaultsPersistAcrossRestartAndAutoSurvivesDirectionChange() = runBlocking {
+        val loaded = withTimeout(5_000) { controller.state.first { it.items.isNotEmpty() } }
+        val series = loaded.items.first()
+        controller.openSeries(series)
+        val withEps = withTimeout(5_000) { controller.state.first { it.episodes.size == 2 } }
+
+        controller.setViewMode(ViewMode.AUTO)
+        controller.openEpisode(withEps.episodes.first())
+        withTimeout(5_000) { controller.state.first { it.readerImages.isNotEmpty() } }
+
+        // Webtoon strip activates effective SCROLL while keeping saved mode as AUTO
+        controller.recordImageAspectRatio(0, 800, 5000)
+        assertThat(controller.state.value.effectiveViewMode).isEqualTo(ViewMode.SCROLL)
+        controller.setReadDirection(ReadDirection.LEFT_TO_RIGHT)
+        withTimeout(5_000) {
+            while (controller.repository.getReaderSetting(series.workId())?.readDirection != ReadDirection.LEFT_TO_RIGHT) {
+                delay(20)
+            }
+        }
+        assertThat(controller.repository.getReaderSetting(series.workId())?.viewMode).isEqualTo(ViewMode.AUTO)
+
+        // Changing global viewMode/direction survives controller restart
+        controller.setViewMode(ViewMode.DUAL)
+        val repo2 = SharedToonRepository(
+            client = ToonClient(sources = { registry }),
+            store = store,
+            sourceSettings = sourceSettings,
+            sources = registry,
+            isSourceEnabled = { sourceSettings.isEnabled(it) },
+            installedIds = { sourceSettings.installedIds() },
+        )
+        val restarted = SharedAppController(
+            scope = scope,
+            repository = repo2,
+            jsPackStore = JsPackStore(File(tempDir, "js-restart")),
+            networkSourceStore = NetworkSourceStore(File(tempDir, "net-restart.json")),
+            platform = controller.platform,
+        )
+        try {
+            assertThat(restarted.state.value.viewMode).isEqualTo(ViewMode.DUAL)
+            assertThat(restarted.state.value.readDirection).isEqualTo(ReadDirection.LEFT_TO_RIGHT)
+        } finally {
+            restarted.close()
+            repo2.close()
         }
     }
 

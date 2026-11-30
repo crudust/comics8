@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,11 +22,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Dns
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Visibility
@@ -67,6 +64,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.comics8.core.app.AppUiState
@@ -80,8 +78,12 @@ import com.comics8.core.source.ComicSource
 import com.comics8.core.source.SourceType
 import com.comics8.core.source.resolveSourceType
 import com.comics8.shared.ui.LocalPlatformUiBridge
+import com.comics8.shared.ui.components.icon
 import com.comics8.shared.ui.settings.SectionTitle
+import com.comics8.shared.ui.settings.SettingCard
 import com.comics8.shared.ui.theme.LocalStrings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -132,13 +134,11 @@ fun SourceDetailSettingsPane(
     var davPassword by remember(netConfig) { mutableStateOf(netConfig?.password.orEmpty()) }
     var davShowPassword by remember { mutableStateOf(false) }
 
-    var jsScriptCode by remember(source.id) {
-        mutableStateOf(if (sourceType == SourceType.JS) controller.getJsSourceScript(source.id).orEmpty() else "")
-    }
+    var jsScriptCode by remember(source.id) { mutableStateOf("") }
 
     LaunchedEffect(source.id, sourceType) {
         if (sourceType == SourceType.JS) {
-            val loaded = controller.getJsSourceScript(source.id)
+            val loaded = withContext(Dispatchers.IO) { controller.getJsSourceScript(source.id) }
             if (loaded != null && jsScriptCode.isEmpty()) {
                 jsScriptCode = loaded
             }
@@ -254,188 +254,107 @@ fun SourceDetailSettingsPane(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionTitle(
                         title = strings.sectionSourceInfoAndProgress,
-                        icon = when (sourceType) {
-                            SourceType.LOCAL -> Icons.Default.Folder
-                            SourceType.SMB -> Icons.Default.Dns
-                            SourceType.WEBDAV -> Icons.Default.Cloud
-                            SourceType.JS -> Icons.Default.Description
-                        },
+                        icon = sourceType.icon(),
                     )
 
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                    SettingCard(spacedBy = 14.dp) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
+                            Text(
+                                text = source.displayTitle(strings),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(MaterialTheme.colorScheme.primaryContainer)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = sourceType.displayLabel(strings),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+
+                        Text(
+                            text = strings.labelProgressDisplayMode,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+
+                        ProgressDisplayMode.entries.forEach { mode ->
+                            OptionRadioRow(
+                                selected = mode == currentProgressMode,
+                                label = mode.displayLabel(strings),
+                                description = mode.displayDescription(strings),
+                                onClick = {
+                                    currentProgressMode = mode
+                                    controller.setSourceProgressDisplayMode(source.id, mode)
+                                },
+                            )
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+
+                        Text(
+                            text = strings.labelEpisodeSortOrder,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+
+                        EpisodeSortOrder.entries.forEach { order ->
+                            OptionRadioRow(
+                                selected = order == currentSortOrder,
+                                label = order.displayLabel(strings),
+                                onClick = {
+                                    currentSortOrder = order
+                                    controller.setSourceEpisodeSortOrder(source.id, order)
+                                },
+                            )
+                        }
+
+                        if (showNotificationToggle) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+
+                            var notificationEnabled by remember(source.id) {
+                                mutableStateOf(controller.getSourceNotificationEnabled(source.id))
+                            }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text(
-                                    text = source.displayTitle(strings),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(MaterialTheme.colorScheme.primaryContainer)
-                                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                                ) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = sourceType.displayLabel(strings),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    )
-                                }
-                            }
-
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
-
-                            Text(
-                                text = strings.labelProgressDisplayMode,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-
-                            ProgressDisplayMode.entries.forEach { mode ->
-                                val isChecked = mode == currentProgressMode
-                                val modeLabel = mode.displayLabel(strings)
-                                val modeDesc = mode.displayDescription(strings)
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            currentProgressMode = mode
-                                            controller.setSourceProgressDisplayMode(source.id, mode)
-                                        }
-                                        .background(
-                                            if (isChecked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                                            else Color.Transparent,
-                                        )
-                                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                                ) {
-                                    RadioButton(
-                                        selected = isChecked,
-                                        onClick = {
-                                            currentProgressMode = mode
-                                            controller.setSourceProgressDisplayMode(source.id, mode)
-                                        },
-                                        colors = RadioButtonDefaults.colors(
-                                            selectedColor = MaterialTheme.colorScheme.primary,
-                                            unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        ),
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Column {
-                                        Text(
-                                            text = modeLabel,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = if (isChecked) FontWeight.Bold else FontWeight.Normal,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                        Text(
-                                            text = modeDesc,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            }
-
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
-
-                            Text(
-                                text = strings.labelEpisodeSortOrder,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-
-                            EpisodeSortOrder.entries.forEach { order ->
-                                val isChecked = order == currentSortOrder
-                                val orderLabel = order.displayLabel(strings)
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            currentSortOrder = order
-                                            controller.setSourceEpisodeSortOrder(source.id, order)
-                                        }
-                                        .background(
-                                            if (isChecked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                                            else Color.Transparent,
-                                        )
-                                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                                ) {
-                                    RadioButton(
-                                        selected = isChecked,
-                                        onClick = {
-                                            currentSortOrder = order
-                                            controller.setSourceEpisodeSortOrder(source.id, order)
-                                        },
-                                        colors = RadioButtonDefaults.colors(
-                                            selectedColor = MaterialTheme.colorScheme.primary,
-                                            unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        ),
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = orderLabel,
+                                        text = strings.labelSourceUpdateNotification,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (isChecked) FontWeight.Bold else FontWeight.Normal,
+                                        fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
-                                }
-                            }
-
-                            if (showNotificationToggle) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
-
-                                var notificationEnabled by remember(source.id) {
-                                    mutableStateOf(controller.getSourceNotificationEnabled(source.id))
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = strings.labelSourceUpdateNotification,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                        Text(
-                                            text = strings.descSourceUpdateNotification,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    Switch(
-                                        checked = notificationEnabled,
-                                        onCheckedChange = { checked ->
-                                            notificationEnabled = checked
-                                            controller.toggleSourceNotification(source.id, checked)
-                                        },
+                                    Text(
+                                        text = strings.descSourceUpdateNotification,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
+                                Switch(
+                                    checked = notificationEnabled,
+                                    onCheckedChange = { checked ->
+                                        notificationEnabled = checked
+                                        controller.toggleSourceNotification(source.id, checked)
+                                    },
+                                )
                             }
                         }
                     }
@@ -448,19 +367,7 @@ fun SourceDetailSettingsPane(
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             SectionTitle(title = strings.sectionConnectedLocalFolders, icon = Icons.Default.FolderOpen)
 
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                border = BorderStroke(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                                ),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
+                            SettingCard(spacedBy = 10.dp) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -528,7 +435,6 @@ fun SourceDetailSettingsPane(
                                             }
                                         }
                                     }
-                                }
                             }
                         }
                     }
@@ -537,116 +443,85 @@ fun SourceDetailSettingsPane(
                 SourceType.SMB -> {
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            SectionTitle(title = strings.titleSmbDetailSettings, icon = Icons.Default.Dns)
+                            SectionTitle(title = strings.titleSmbDetailSettings, icon = SourceType.SMB.icon())
 
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                border = BorderStroke(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                                ),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
+                            SettingCard(spacedBy = 12.dp) {
+                                OutlinedTextField(
+                                    value = smbName,
+                                    onValueChange = { smbName = it },
+                                    label = { Text(strings.labelDisplayName) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                     OutlinedTextField(
-                                        value = smbName,
-                                        onValueChange = { smbName = it },
-                                        label = { Text(strings.labelDisplayName) },
+                                        value = smbHost,
+                                        onValueChange = { smbHost = it },
+                                        label = { Text(strings.labelServerIpHost) },
+                                        placeholder = { Text(strings.placeholderServerAddressExample) },
                                         singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.weight(1f),
                                     )
-
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                        OutlinedTextField(
-                                            value = smbHost,
-                                            onValueChange = { smbHost = it },
-                                            label = { Text(strings.labelServerIpHost) },
-                                            placeholder = { Text(strings.placeholderServerAddressExample) },
-                                            singleLine = true,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        OutlinedTextField(
-                                            value = smbPort,
-                                            onValueChange = { smbPort = it },
-                                            label = { Text(strings.labelPort) },
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                            singleLine = true,
-                                            modifier = Modifier.width(90.dp),
-                                        )
-                                    }
-
                                     OutlinedTextField(
-                                        value = smbShare,
-                                        onValueChange = { smbShare = it },
-                                        label = { Text(strings.labelShareNameWithAlias) },
-                                        placeholder = { Text(strings.placeholderShareExample) },
+                                        value = smbPort,
+                                        onValueChange = { smbPort = it },
+                                        label = { Text(strings.labelPort) },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                         singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.width(90.dp),
                                     )
-
-                                    OutlinedTextField(
-                                        value = smbPath,
-                                        onValueChange = { smbPath = it },
-                                        label = { Text(strings.labelStartPathOptional) },
-                                        placeholder = { Text(strings.placeholderBooksExample) },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                        OutlinedTextField(
-                                            value = smbUsername,
-                                            onValueChange = { smbUsername = it },
-                                            label = { Text(strings.labelUsernameOptional) },
-                                            singleLine = true,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        OutlinedTextField(
-                                            value = smbDomain,
-                                            onValueChange = { smbDomain = it },
-                                            label = { Text(strings.labelDomainWorkgroupOptional) },
-                                            singleLine = true,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                    }
-
-                                    OutlinedTextField(
-                                        value = smbPassword,
-                                        onValueChange = { smbPassword = it },
-                                        label = { Text(strings.labelPasswordOptional) },
-                                        singleLine = true,
-                                        visualTransformation = if (smbShowPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                                        trailingIcon = {
-                                            IconButton(onClick = { smbShowPassword = !smbShowPassword }) {
-                                                Icon(
-                                                    imageVector = if (smbShowPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                                    contentDescription = null,
-                                                )
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-
-                                    Spacer(Modifier.height(4.dp))
-                                    Button(
-                                        onClick = ::saveSmb,
-                                        enabled = !isSaving,
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = MaterialTheme.colorScheme.primary,
-                                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                                        ),
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(strings.actionSaveSmbConfig, fontWeight = FontWeight.Bold)
-                                    }
                                 }
+
+                                OutlinedTextField(
+                                    value = smbShare,
+                                    onValueChange = { smbShare = it },
+                                    label = { Text(strings.labelShareNameWithAlias) },
+                                    placeholder = { Text(strings.placeholderShareExample) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+
+                                OutlinedTextField(
+                                    value = smbPath,
+                                    onValueChange = { smbPath = it },
+                                    label = { Text(strings.labelStartPathOptional) },
+                                    placeholder = { Text(strings.placeholderBooksExample) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedTextField(
+                                        value = smbUsername,
+                                        onValueChange = { smbUsername = it },
+                                        label = { Text(strings.labelUsernameOptional) },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    OutlinedTextField(
+                                        value = smbDomain,
+                                        onValueChange = { smbDomain = it },
+                                        label = { Text(strings.labelDomainWorkgroupOptional) },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+
+                                PasswordTextField(
+                                    value = smbPassword,
+                                    onValueChange = { smbPassword = it },
+                                    label = strings.labelPasswordOptional,
+                                    showPassword = smbShowPassword,
+                                    onToggleShowPassword = { smbShowPassword = !smbShowPassword },
+                                )
+
+                                Spacer(Modifier.height(4.dp))
+                                PrimarySaveButton(
+                                    label = strings.actionSaveSmbConfig,
+                                    enabled = !isSaving,
+                                    onClick = ::saveSmb,
+                                )
                             }
                         }
                     }
@@ -655,88 +530,57 @@ fun SourceDetailSettingsPane(
                 SourceType.WEBDAV -> {
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            SectionTitle(title = strings.titleWebDavDetailSettings, icon = Icons.Default.Cloud)
+                            SectionTitle(title = strings.titleWebDavDetailSettings, icon = SourceType.WEBDAV.icon())
 
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                border = BorderStroke(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                                ),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    OutlinedTextField(
-                                        value = davName,
-                                        onValueChange = { davName = it },
-                                        label = { Text(strings.labelDisplayName) },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
+                            SettingCard(spacedBy = 12.dp) {
+                                OutlinedTextField(
+                                    value = davName,
+                                    onValueChange = { davName = it },
+                                    label = { Text(strings.labelDisplayName) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
 
-                                    OutlinedTextField(
-                                        value = davUrl,
-                                        onValueChange = { davUrl = it },
-                                        label = { Text(strings.labelWebDavServerUrl) },
-                                        placeholder = { Text("https://nas.local:5006/dav") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
+                                OutlinedTextField(
+                                    value = davUrl,
+                                    onValueChange = { davUrl = it },
+                                    label = { Text(strings.labelWebDavServerUrl) },
+                                    placeholder = { Text("https://nas.local:5006/dav") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
 
-                                    OutlinedTextField(
-                                        value = davPath,
-                                        onValueChange = { davPath = it },
-                                        label = { Text(strings.labelStartPathOptional) },
-                                        placeholder = { Text(strings.placeholderComicsExample) },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
+                                OutlinedTextField(
+                                    value = davPath,
+                                    onValueChange = { davPath = it },
+                                    label = { Text(strings.labelStartPathOptional) },
+                                    placeholder = { Text(strings.placeholderComicsExample) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
 
-                                    OutlinedTextField(
-                                        value = davUsername,
-                                        onValueChange = { davUsername = it },
-                                        label = { Text(strings.labelUsernameOptional) },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
+                                OutlinedTextField(
+                                    value = davUsername,
+                                    onValueChange = { davUsername = it },
+                                    label = { Text(strings.labelUsernameOptional) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
 
-                                    OutlinedTextField(
-                                        value = davPassword,
-                                        onValueChange = { davPassword = it },
-                                        label = { Text(strings.labelPasswordOptional) },
-                                        singleLine = true,
-                                        visualTransformation = if (davShowPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                                        trailingIcon = {
-                                            IconButton(onClick = { davShowPassword = !davShowPassword }) {
-                                                Icon(
-                                                    imageVector = if (davShowPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                                    contentDescription = null,
-                                                )
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
+                                PasswordTextField(
+                                    value = davPassword,
+                                    onValueChange = { davPassword = it },
+                                    label = strings.labelPasswordOptional,
+                                    showPassword = davShowPassword,
+                                    onToggleShowPassword = { davShowPassword = !davShowPassword },
+                                )
 
-                                    Spacer(Modifier.height(4.dp))
-                                    Button(
-                                        onClick = ::saveWebDav,
-                                        enabled = !isSaving,
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = MaterialTheme.colorScheme.primary,
-                                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                                        ),
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(strings.actionSaveWebDavConfig, fontWeight = FontWeight.Bold)
-                                    }
-                                }
+                                Spacer(Modifier.height(4.dp))
+                                PrimarySaveButton(
+                                    label = strings.actionSaveWebDavConfig,
+                                    enabled = !isSaving,
+                                    onClick = ::saveWebDav,
+                                )
                             }
                         }
                     }
@@ -747,48 +591,26 @@ fun SourceDetailSettingsPane(
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             SectionTitle(title = strings.titleEditJsScript, icon = Icons.Default.Code)
 
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                border = BorderStroke(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                                ),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    OutlinedTextField(
-                                        value = jsScriptCode,
-                                        onValueChange = { jsScriptCode = it },
-                                        label = { Text("JavaScript Source Code") },
-                                        textStyle = TextStyle(
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 12.sp,
-                                            lineHeight = 16.sp,
-                                        ),
-                                        minLines = 15,
-                                        maxLines = 35,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
+                            SettingCard(padding = 14.dp, spacedBy = 12.dp) {
+                                OutlinedTextField(
+                                    value = jsScriptCode,
+                                    onValueChange = { jsScriptCode = it },
+                                    label = { Text("JavaScript Source Code") },
+                                    textStyle = TextStyle(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
+                                    ),
+                                    minLines = 15,
+                                    maxLines = 35,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
 
-                                    Button(
-                                        onClick = ::saveJs,
-                                        enabled = !isSaving,
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = MaterialTheme.colorScheme.primary,
-                                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                                        ),
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(strings.actionSaveJsScript, fontWeight = FontWeight.Bold)
-                                    }
-                                }
+                                PrimarySaveButton(
+                                    label = strings.actionSaveJsScript,
+                                    enabled = !isSaving,
+                                    onClick = ::saveJs,
+                                )
                             }
                         }
                     }
@@ -912,5 +734,100 @@ fun SourceDetailSettingsPane(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun OptionRadioRow(
+    selected: Boolean,
+    label: String,
+    description: String? = null,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .background(
+                if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                else Color.Transparent,
+            )
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+    ) {
+        RadioButton(
+            selected = selected,
+            onClick = onClick,
+            colors = RadioButtonDefaults.colors(
+                selectedColor = MaterialTheme.colorScheme.primary,
+                unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
+        )
+        Spacer(Modifier.width(8.dp))
+        Column {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (description != null) {
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PasswordTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    showPassword: Boolean,
+    onToggleShowPassword: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        singleLine = true,
+        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+        trailingIcon = {
+            IconButton(onClick = onToggleShowPassword) {
+                Icon(
+                    imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                    contentDescription = null,
+                )
+            }
+        },
+        modifier = modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun PrimarySaveButton(
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+        ),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(label, fontWeight = FontWeight.Bold)
     }
 }

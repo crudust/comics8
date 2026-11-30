@@ -1,16 +1,19 @@
 package com.comics8.desktop.data
 
-import com.comics8.core.source.SourcePrefs
-import com.comics8.core.source.SourcePreferenceStore
+import com.comics8.core.source.KeyValueSourcePreferenceStore
 import com.comics8.core.source.SourceRegistry
 import com.comics8.core.source.SourceSettings
 import com.comics8.core.source.StoredSourceSettings
+import com.comics8.core.storage.KeyValuePrefs
 import java.util.prefs.Preferences
 
 private val desktopPrefs: Preferences = Preferences.userRoot().node("com.comics8.desktop")
-private val desktopStored = StoredSourceSettings(DesktopPreferenceStore(desktopPrefs)) { sourceId ->
+private val desktopKeyValuePrefs: KeyValuePrefs = JavaPreferencesKeyValuePrefs(desktopPrefs)
+private val desktopStored = StoredSourceSettings(KeyValueSourcePreferenceStore(desktopKeyValuePrefs)) { sourceId ->
     DesktopSourcePrefs.registry.getOrNull(sourceId)?.defaultLanguage
 }
+
+internal fun defaultDesktopKeyValuePrefs(): KeyValuePrefs = desktopKeyValuePrefs
 
 object DesktopSourcePrefs : SourceSettings by desktopStored {
 
@@ -20,11 +23,40 @@ object DesktopSourcePrefs : SourceSettings by desktopStored {
     fun migrateIfNeeded() = desktopStored.migrateIfNeeded()
 }
 
-private class DesktopPreferenceStore(private val prefs: Preferences) : SourcePreferenceStore {
-    override fun contains(key: String): Boolean = try { key in prefs.keys() } catch (_: Exception) { false }
-    override fun getString(key: String): String? = if (contains(key)) prefs.get(key, "") else null
-    override fun putString(key: String, value: String) = prefs.put(key, value)
-    override fun remove(key: String) = prefs.remove(key)
-    override fun getBoolean(key: String, default: Boolean) = prefs.getBoolean(key, default)
-    override fun putBoolean(key: String, value: Boolean) = prefs.putBoolean(key, value)
+internal class JavaPreferencesKeyValuePrefs(
+    private val prefs: Preferences,
+) : KeyValuePrefs {
+    override fun contains(key: String): Boolean = try {
+        key in prefs.keys()
+    } catch (_: Exception) {
+        false
+    }
+
+    override fun getString(key: String, defaultValue: String?): String? =
+        prefs.get(key, defaultValue)
+
+    override fun putString(key: String, value: String?) {
+        if (value == null) prefs.remove(key) else prefs.put(key, value)
+    }
+
+    override fun getBoolean(key: String, defaultValue: Boolean): Boolean =
+        prefs.getBoolean(key, defaultValue)
+
+    override fun putBoolean(key: String, value: Boolean) {
+        prefs.putBoolean(key, value)
+    }
+
+    override fun getInt(key: String, defaultValue: Int): Int =
+        prefs.getInt(key, defaultValue)
+
+    override fun putInt(key: String, value: Int) {
+        prefs.putInt(key, value)
+    }
+
+    override fun getLong(key: String, defaultValue: Long): Long =
+        prefs.getLong(key, defaultValue)
+
+    override fun putLong(key: String, value: Long) {
+        prefs.putLong(key, value)
+    }
 }

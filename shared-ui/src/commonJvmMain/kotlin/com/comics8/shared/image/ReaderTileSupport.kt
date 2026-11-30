@@ -19,6 +19,15 @@ import kotlin.math.roundToInt
 
 fun ReaderDecodeSizing.DecodeBounds.toCoilSize(): Size = Size(maxWidthPx, maxHeightPx)
 
+/** Maximum decoded height per vertical tile slice; slices taller than this are sampled down. */
+const val READER_MAX_TILE_HEIGHT_PX = 4096
+
+/** Maximum decoded tile width in pixels derived from Coil's [Options.maxBitmapSize]. */
+fun Options.maxTileWidthPx(): Int {
+    val width = (maxBitmapSize.width as? Dimension.Pixels)?.px ?: return Int.MAX_VALUE
+    return width.coerceAtLeast(1)
+}
+
 /** Marks a request as one vertical slice of [ImageTile] instead of the whole page image. */
 val ReaderTileKey: Extras.Key<ImageTile?> = Extras.Key(null)
 
@@ -72,6 +81,19 @@ fun computeTargetBitmapSize(
     val targetW = (srcWidth * multiplier).roundToInt().coerceAtLeast(1)
     val targetH = (srcHeight * multiplier).roundToInt().coerceAtLeast(1)
     return targetW to targetH
+}
+
+/** Computes the power-of-two subsampling factor for AVIF pixel copy before final scaling. */
+fun computeAvifSampleSize(
+    srcWidth: Int,
+    srcHeight: Int,
+    targetWidth: Int,
+    targetHeight: Int,
+): Int {
+    if (srcWidth <= 0 || srcHeight <= 0 || targetWidth <= 0 || targetHeight <= 0) return 1
+    return minOf(srcWidth / targetWidth, srcHeight / targetHeight)
+        .takeHighestOneBit()
+        .coerceAtLeast(1)
 }
 
 /** Caches computed split-mode content crop rectangles by `(url, half)`. */

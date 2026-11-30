@@ -46,7 +46,6 @@ internal fun DesktopUiState.isReaderKeyDispatchActive(): Boolean =
         !showUpdateDialog &&
         networkDraft == null &&
         artistPick == null &&
-        !showRemoveSourceSheet &&
         sourceError == null
 
 /** Normalized key input dispatched from window-level key events without boxing [KeyEvent] through generics. */

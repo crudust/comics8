@@ -188,27 +188,9 @@
   // actions (DesktopViewModel equivalents)
   // ---------------------------------------------------------------------------------------------
 
-  /** `IconButton(onClick = closeReader / closeSeries / closeHistory / closeDownloads / closeSettings)`. */
+  /** Delegates to `DesktopStore.goBack()` so TopBar back stays unified with keyboard/browser back. */
   function goBack(): void {
-    switch (store.screen) {
-      case 'Reader':
-        store.closeReader();
-        break;
-      case 'Series':
-        void store.closeSeries();
-        break;
-      case 'History':
-        store.closeHistory();
-        break;
-      case 'Downloads':
-        store.closeDownloads();
-        break;
-      case 'Settings':
-        store.closeSettings();
-        break;
-      default:
-        break;
-    }
+    store.goBack();
   }
 
   function selectSortOrder(order: EpisodeSortOrder): void {

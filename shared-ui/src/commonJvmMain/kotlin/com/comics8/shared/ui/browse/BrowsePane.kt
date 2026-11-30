@@ -61,7 +61,6 @@ fun BrowsePane(
     controller: SharedAppController,
     modifier: Modifier = Modifier,
     gridState: LazyGridState = rememberLazyGridState(),
-    onAddSource: (() -> Unit)? = null,
     onImportJs: (() -> Unit)? = null,
     onAddLibraryFolder: () -> Unit = {},
 ) {
@@ -71,13 +70,10 @@ fun BrowsePane(
     val errorMsg = state.error
 
     when {
-        !state.packsReady -> {
-            LoadingPane(modifier = modifier.fillMaxSize())
-        }
         state.activeSourceId == null -> {
             EmptySourcePane(
                 modifier = modifier.fillMaxSize(),
-                onAddSource = onAddSource ?: controller::openAddSourceSheet,
+                onAddSource = controller::openSourceManager,
                 onImportJs = onImportJs,
             )
         }

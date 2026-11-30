@@ -1,6 +1,7 @@
 package com.comics8.core.storage
 
 import com.comics8.core.model.EpisodeListingTotal
+import com.comics8.core.model.RepositoryTransforms
 import com.comics8.core.source.WorkId
 
 data class FavoriteRecord(
@@ -56,6 +57,20 @@ data class ReadHistoryRecord(
     val hasNew: Boolean = false,
 ) {
     fun workId(): WorkId = WorkId(sourceId, toonId)
+
+    fun withMergedTotal(catalogTotal: EpisodeListingTotal?): ReadHistoryRecord {
+        val merged = RepositoryTransforms.historyProgress(lastReadOrder, catalogTotal)
+        val count = catalogTotal?.count ?: totalEpisodes
+        return if (count == totalEpisodes && merged.hasNew == hasNew && merged.lastReadOrder == lastReadOrder) {
+            this
+        } else {
+            copy(
+                totalEpisodes = count,
+                lastReadOrder = merged.lastReadOrder,
+                hasNew = merged.hasNew,
+            )
+        }
+    }
 }
 
 data class ReaderSettingRecord(

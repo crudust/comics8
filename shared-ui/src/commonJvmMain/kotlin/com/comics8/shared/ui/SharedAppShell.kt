@@ -19,7 +19,6 @@ import com.comics8.shared.ui.components.DownloadOptionsDialog
 import com.comics8.shared.ui.components.NetworkSourceDialog
 import com.comics8.shared.ui.components.PageJumpDialog
 import com.comics8.shared.ui.components.SourceErrorDialog
-import com.comics8.shared.ui.components.SourceRemoveDialog
 import com.comics8.shared.ui.components.TopBar
 import com.comics8.shared.ui.components.UpdateDialog
 import com.comics8.shared.ui.downloads.DownloadsPane
@@ -41,7 +40,6 @@ fun SharedAppShell(
     updateConfirmActionLabel: String? = null,
     onConfirmUpdate: () -> Unit,
     onImportJs: () -> Unit,
-    onAddSource: (() -> Unit)? = null,
     onPickLocalFolder: () -> Unit,
     onRemoveLocalFolder: (String) -> Unit,
     onAddLibraryFolder: () -> Unit = onPickLocalFolder,
@@ -107,14 +105,12 @@ fun SharedAppShell(
                         AppScreen.History -> HistoryPane(
                             state = state,
                             controller = controller,
-                            onAddSource = onAddSource,
                             onImportJs = onImportJs,
                             modifier = Modifier.weight(1f),
                         )
                         AppScreen.Downloads -> DownloadsPane(
                             state = state,
                             controller = controller,
-                            onAddSource = onAddSource,
                             onImportJs = onImportJs,
                             modifier = Modifier.weight(1f),
                         )
@@ -126,7 +122,6 @@ fun SharedAppShell(
                                         state = state,
                                         controller = controller,
                                         gridState = gridState,
-                                        onAddSource = onAddSource,
                                         onImportJs = onImportJs,
                                         onAddLibraryFolder = onAddLibraryFolder,
                                         modifier = paneModifier,
@@ -189,13 +184,6 @@ fun SharedAppShell(
                 artists = artistPick.item.artistChoices,
                 onPick = controller::pickArtist,
                 onDismiss = controller::dismissArtistPick,
-            )
-        }
-        if (state.showRemoveSourceSheet) {
-            SourceRemoveDialog(
-                sources = state.installedSources,
-                onRemove = controller::uninstallSource,
-                onDismiss = controller::closeRemoveSourceSheet,
             )
         }
         val sourceError = state.sourceError

@@ -18,7 +18,6 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 object DesktopCoil {
-    private const val MEMORY_MAX_BYTES = 320L * 1024L * 1024L
     private val cacheRoot = File(System.getProperty("user.home"), ".comics8/cache")
     private val singletonRegistered = AtomicBoolean(false)
 
@@ -30,7 +29,8 @@ object DesktopCoil {
     )
 
     val memoryCache: MemoryCache = MemoryCache.Builder()
-        .maxSizeBytes(MEMORY_MAX_BYTES)
+        .maxSizeBytes(ImageCacheConfig.DESKTOP_MEMORY_CACHE_MAX_BYTES)
+        .weakReferencesEnabled(false)
         .build()
 
     @Volatile
@@ -76,7 +76,8 @@ object DesktopCoil {
     }
 
     fun trimMemory() {
-        memoryCache.trimToSize(memoryCache.maxSize / 4)
+        memoryCache.trimToSize(memoryCache.maxSize / ImageCacheConfig.MEMORY_CACHE_TRIM_DIVISOR)
+        ReaderCropRectCache.clear()
     }
 
     fun clearFailures() {

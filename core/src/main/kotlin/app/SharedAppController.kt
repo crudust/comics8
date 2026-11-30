@@ -31,6 +31,7 @@ import com.comics8.core.source.network.NetworkSourceStore
 import com.comics8.core.storage.ReadHistoryRecord
 import com.comics8.core.sync.SyncConstants
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -110,12 +111,9 @@ class SharedAppController(
             AppLanguage.AUTO
         }
 
-    private var currentScreenWidthDp: Int = platform.initialViewportWidthDp
-    private var currentScreenHeightDp: Int = platform.initialViewportHeightDp
-
     internal fun resolveTargetViewMode(
-        widthDp: Int = currentScreenWidthDp,
-        heightDp: Int = currentScreenHeightDp,
+        widthDp: Int = _state.value.viewportWidthDp,
+        heightDp: Int = _state.value.viewportHeightDp,
     ): ViewMode {
         if (singleViewPreference == ViewMode.AUTO) return ViewMode.AUTO
         return ReaderDomain.resolveViewMode(singleViewPreference, widthDp, heightDp)
@@ -124,16 +122,15 @@ class SharedAppController(
     internal val _state = MutableStateFlow(
         AppUiState(
             appLanguage = appLanguage,
-            viewMode = if (platform.persistGlobalReaderDefaults) singleViewPreference else platform.initialViewMode,
-            viewportWidthDp = currentScreenWidthDp,
-            viewportHeightDp = currentScreenHeightDp,
-            readDirection = if (platform.persistGlobalReaderDefaults) globalReadDirection else platform.initialReadDirection,
+            viewMode = singleViewPreference,
+            viewportWidthDp = platform.initialViewportWidthDp,
+            viewportHeightDp = platform.initialViewportHeightDp,
+            readDirection = globalReadDirection,
             pageTapZone = pageTapZonePreference,
             volumePageTurnEnabled = volumePageTurnPreference,
             notificationEnabled = platform.initialNotificationEnabled(),
             notificationIntervalMinutes = platform.initialNotificationIntervalMinutes(),
             hasNotificationPermission = platform.checkNotificationPermission(),
-            packsReady = platform.initialPacksReady,
             episodeSortOrder = sourceSettings.episodeSortOrder(sourceSettings.activeSourceId() ?: WorkId.LOCAL_SOURCE),
         ),
     )
@@ -184,11 +181,7 @@ class SharedAppController(
             }
         }
         if (_state.value.activeSourceId != null) {
-            if (platform.initialLoadWithForce) {
-                browseSearch.refresh(force = true)
-            } else {
-                browseSearch.loadPage(1)
-            }
+            browseSearch.loadPage(1)
         }
         syncBackupUpdate.checkForUpdate()
     }
@@ -224,10 +217,6 @@ class SharedAppController(
 
     fun closeViewerOptions() {
         _state.update { it.copy(showViewerOptions = false) }
-    }
-
-    fun toggleViewerOptions(show: Boolean = !_state.value.showViewerOptions) {
-        _state.update { it.copy(showViewerOptions = show) }
     }
 
     fun selectSettingsCategory(category: SettingsCategory?) {
@@ -299,10 +288,6 @@ class SharedAppController(
         }
         if (current.networkDraft != null) {
             closeNetworkSourceDialog()
-            return true
-        }
-        if (current.showRemoveSourceSheet) {
-            closeRemoveSourceSheet()
             return true
         }
         if (current.sourceError != null) {
@@ -394,19 +379,6 @@ class SharedAppController(
         }
     }
 
-    fun onImportedPacksReady() {
-        repository.applyPreferences { id -> sourceSettings.language(id)?.ifBlank { null } }
-        _state.update { it.copy(packsReady = true) }
-        val currentActive = _state.value.activeSourceId
-        val prefActive = sourceSettings.activeSourceId()
-        if (currentActive != prefActive) {
-            sourceManagement.applyActiveSource(prefActive, loadListing = false)
-        }
-        if (_state.value.activeSourceId != null && _state.value.items.isEmpty() && !browseSearch.isLoadActive) {
-            loadPage(1)
-        }
-    }
-
     fun handleNotificationLaunch(targetTab: String? = null) {
         readerSession.cancelReaderJob()
         browseSearch.cancelEpisodeJob()
@@ -435,8 +407,6 @@ class SharedAppController(
     }
 
     fun updateViewportSize(widthDp: Int, heightDp: Int) {
-        currentScreenWidthDp = widthDp
-        currentScreenHeightDp = heightDp
         _state.update {
             if (it.viewportWidthDp == widthDp && it.viewportHeightDp == heightDp) {
                 it
@@ -492,22 +462,17 @@ class SharedAppController(
     fun setSourceEnabled(sourceId: String, enabled: Boolean) = sourceManagement.setSourceEnabled(sourceId, enabled)
     fun openAddSourceSheet() = sourceManagement.openAddSourceSheet()
     fun dismissAddSourceSheet() = sourceManagement.dismissAddSourceSheet()
-    fun closeAddSourceSheet() = sourceManagement.dismissAddSourceSheet()
     fun openNetworkSourceDialog(protocol: NetworkProtocol) = sourceManagement.openNetworkSourceDialog(protocol)
     fun updateNetworkDraft(draft: NetworkSourceConfig) = sourceManagement.updateNetworkDraft(draft)
     fun closeNetworkSourceDialog() = sourceManagement.closeNetworkSourceDialog()
     fun testNetworkConnection() = sourceManagement.testNetworkConnection()
     fun registerNetworkConnection() = sourceManagement.registerNetworkConnection()
-    fun openRemoveSourceSheet() = sourceManagement.openRemoveSourceSheet()
-    fun closeRemoveSourceSheet() = sourceManagement.closeRemoveSourceSheet()
     fun dismissSourceError() = sourceManagement.dismissSourceError()
     fun setSourceError(message: String) = sourceManagement.setSourceError(message)
     fun importJsScript(script: String, fileName: String = "source.js") = sourceManagement.importJsScript(script, fileName)
     fun uninstallSource(sourceId: String) = sourceManagement.uninstallSource(sourceId)
-    fun removeActiveSource() = sourceManagement.removeActiveSource()
     fun getSourceProgressDisplayMode(sourceId: String): ProgressDisplayMode =
         sourceManagement.getSourceProgressDisplayMode(sourceId)
-    fun requestRemoveSource(sourceId: String) = sourceManagement.requestRemoveSource(sourceId)
     fun requestRemoveSource(source: ComicSource) = sourceManagement.requestRemoveSource(source)
     fun getNetworkSourceConfig(sourceId: String): NetworkSourceConfig? =
         sourceManagement.getNetworkSourceConfig(sourceId)
@@ -589,7 +554,7 @@ class SharedAppController(
         readerSession.openExternalReaderSession(episode, resolveImages)
     fun savePage(page: Int, seenThroughPage: Int = page) = readerSession.savePage(page, seenThroughPage)
     fun flushPendingPageSave() = readerSession.flushPendingPageSave()
-    fun flushAndSyncOnBackground() = readerSession.flushAndSyncOnBackground()
+    fun flushAndSyncOnBackground(): Job = readerSession.flushAndSyncOnBackground()
     fun closeReader() = readerSession.closeReader()
     fun toggleFullscreen() = readerSession.toggleFullscreen()
     fun openNextEpisode() = readerSession.openNextEpisode()
@@ -621,7 +586,6 @@ class SharedAppController(
     fun setProxyType(type: ProxyType) = syncBackupUpdate.setProxyType(type)
     fun setCustomProxy(config: CustomProxyConfig) = syncBackupUpdate.setCustomProxy(config)
     fun testProxyConnection(strings: AppStrings) = syncBackupUpdate.testProxyConnection(strings)
-    fun toggleServerProxy(enabled: Boolean) = syncBackupUpdate.toggleServerProxy(enabled)
     fun requestPairingCode(onResult: (PairRequestResult) -> Unit) = syncBackupUpdate.requestPairingCode(onResult)
     fun confirmPairingCode(code: String, onResult: (PairConfirmResult) -> Unit) =
         syncBackupUpdate.confirmPairingCode(code, onResult)

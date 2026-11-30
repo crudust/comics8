@@ -128,6 +128,18 @@ interface SourcePreferenceStore {
     fun putBoolean(key: String, value: Boolean)
 }
 
+/** Shared [SourcePreferenceStore] adapter over [com.comics8.core.storage.KeyValuePrefs]. */
+class KeyValueSourcePreferenceStore(
+    private val prefs: com.comics8.core.storage.KeyValuePrefs,
+) : SourcePreferenceStore {
+    override fun contains(key: String): Boolean = prefs.contains(key)
+    override fun getString(key: String): String? = prefs.getString(key, null)
+    override fun putString(key: String, value: String) = prefs.putString(key, value)
+    override fun remove(key: String) = prefs.putString(key, null)
+    override fun getBoolean(key: String, default: Boolean): Boolean = prefs.getBoolean(key, default)
+    override fun putBoolean(key: String, value: Boolean) = prefs.putBoolean(key, value)
+}
+
 /** Platform-neutral implementation; platform classes only adapt their native preference API. */
 class StoredSourceSettings(
     private val store: SourcePreferenceStore,

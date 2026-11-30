@@ -253,11 +253,12 @@ class ToonClient(
             val host = config.host.trim().ifBlank { "127.0.0.1" }
             val port = config.port.coerceIn(1, 65535)
             val proxy = when (type) {
-                ProxyType.CUSTOM_HTTP -> java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress(host, port))
-                ProxyType.CUSTOM_SOCKS -> java.net.Proxy(java.net.Proxy.Type.SOCKS, java.net.InetSocketAddress(host, port))
+                ProxyType.CUSTOM_HTTP -> java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress.createUnresolved(host, port))
+                ProxyType.CUSTOM_SOCKS -> java.net.Proxy(java.net.Proxy.Type.SOCKS, java.net.InetSocketAddress.createUnresolved(host, port))
                 else -> java.net.Proxy.NO_PROXY
             }
-            val testClient = OkHttpClient.Builder()
+            val testClient = client.newBuilder()
+                .cache(null)
                 .proxy(proxy)
                 .apply {
                     if (config.username.isNotBlank()) {
@@ -266,6 +267,8 @@ class ToonClient(
                                 .header("Proxy-Authorization", okhttp3.Credentials.basic(config.username, config.password))
                                 .build()
                         }
+                    } else {
+                        proxyAuthenticator(okhttp3.Authenticator.NONE)
                     }
                 }
                 .connectTimeout(5, TimeUnit.SECONDS)

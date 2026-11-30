@@ -4,7 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
 import com.comics8.desktop.ui.components.MacTrackpadPinchBridge
 import com.comics8.desktop.ui.components.TrackpadPinchDispatcher
-import com.comics8.desktop.ui.components.applyZoomChange
+import com.comics8.shared.ui.components.applyZoomChange
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 import javax.swing.JPanel

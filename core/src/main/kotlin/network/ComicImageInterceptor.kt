@@ -98,10 +98,12 @@ class ComicImageInterceptor(
 
         val origHost = SourceRegistry.hostOf(originalUrl)
         var triedPreferredUrl: String? = null
+        var cachedFallbacks: List<String>? = null
         val pref = if (origHost != null) activePreferredHost(origHost) else null
         if (pref != null && origHost != null) {
-            val preferredUrl = ImageFallbacks.forUrl(originalUrl, registry)
-                .firstOrNull { SourceRegistry.hostOf(it) == pref.targetHost }
+            val fallbacks = ImageFallbacks.forUrl(originalUrl, registry)
+            cachedFallbacks = fallbacks
+            val preferredUrl = fallbacks.firstOrNull { SourceRegistry.hostOf(it) == pref.targetHost }
             if (preferredUrl != null) {
                 triedPreferredUrl = preferredUrl
                 val prefReq = buildFallbackRequest(requestWithHeaders, preferredUrl)
@@ -164,6 +166,7 @@ class ComicImageInterceptor(
                 triedPreferredUrl = triedPreferredUrl,
                 initialStatus = initialStatus,
                 isManualRetry = isManualRetry,
+                precomputedFallbacks = cachedFallbacks,
             )
             for (fallbackUrl in candidates) {
                 if (chain.call().isCanceled()) {
@@ -239,9 +242,10 @@ class ComicImageInterceptor(
         triedPreferredUrl: String?,
         initialStatus: Int?,
         isManualRetry: Boolean,
+        precomputedFallbacks: List<String>? = null,
     ): List<String> {
         val now = clock()
-        val raw = ImageFallbacks.forUrl(originalUrl, registry)
+        val raw = (precomputedFallbacks ?: ImageFallbacks.forUrl(originalUrl, registry))
             .asSequence()
             .filter { it != originalUrl && it != triedPreferredUrl }
             .filter { candidate ->
@@ -287,11 +291,15 @@ class ComicImageInterceptor(
     }
 
     private fun markDegraded(host: String) {
-        putBounded(degradedHosts, host, clock() + HOST_DEMOTION_TTL_MS)
+        val now = clock()
+        putBounded(degradedHosts, host, now + HOST_DEMOTION_TTL_MS) { it <= now }
     }
 
     private fun promotePreferredHost(origHost: String, targetHost: String) {
-        putBounded(preferredHosts, origHost, PreferredHost(targetHost, clock() + HOST_PREFERENCE_TTL_MS))
+        val now = clock()
+        putBounded(preferredHosts, origHost, PreferredHost(targetHost, now + HOST_PREFERENCE_TTL_MS)) {
+            it.expiresAtMs <= now
+        }
     }
 
     private fun recordRecovery(origHost: String, fbHost: String, isHardHostFailure: Boolean) {
@@ -326,9 +334,26 @@ class ComicImageInterceptor(
         return response.code >= 500 || isHtmlErrorResponse(response)
     }
 
-    private fun <K : Any, V : Any> putBounded(map: ConcurrentHashMap<K, V>, key: K, value: V) {
+    private fun <K : Any, V : Any> putBounded(
+        map: ConcurrentHashMap<K, V>,
+        key: K,
+        value: V,
+        isExpired: ((V) -> Boolean)? = null,
+    ) {
         if (map.size >= MAX_HOST_STATE_ENTRIES && !map.containsKey(key)) {
-            map.clear()
+            if (isExpired != null) {
+                map.entries.removeIf { isExpired(it.value) }
+            }
+            if (map.size >= MAX_HOST_STATE_ENTRIES) {
+                val excess = map.size - MAX_HOST_STATE_ENTRIES + 1
+                val iter = map.keys.iterator()
+                var removed = 0
+                while (iter.hasNext() && removed < excess) {
+                    iter.next()
+                    iter.remove()
+                    removed++
+                }
+            }
         }
         map[key] = value
     }

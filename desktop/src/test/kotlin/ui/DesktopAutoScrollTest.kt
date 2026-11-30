@@ -3,6 +3,7 @@ package com.comics8.desktop.ui
 import com.comics8.core.model.EpisodeItem
 import com.comics8.core.model.EpisodePage
 import com.comics8.core.model.ListingPage
+import com.comics8.core.model.ReadDirection
 import com.comics8.core.model.ToonItem
 import com.comics8.core.model.ViewMode
 import com.comics8.core.network.ToonClient
@@ -14,6 +15,7 @@ import com.comics8.core.source.SourceHttp
 import com.comics8.core.source.SourceRegistry
 import com.comics8.core.source.js.JsPackStore
 import com.comics8.core.source.network.NetworkSourceStore
+import com.comics8.core.storage.KeyValuePrefs
 import com.comics8.desktop.data.DesktopSourcePrefs
 import com.comics8.desktop.data.DesktopToonRepository
 import com.comics8.shared.db.AppDatabase
@@ -31,7 +33,17 @@ class DesktopAutoScrollTest {
     private lateinit var tempDir: File
     private lateinit var db: AppDatabase
     private lateinit var repository: DesktopToonRepository
+    private lateinit var testPrefs: MapKeyValuePrefs
     private lateinit var viewModel: DesktopViewModel
+
+    private class MapKeyValuePrefs : KeyValuePrefs {
+        private val map = linkedMapOf<String, String>()
+        override fun contains(key: String): Boolean = key in map
+        override fun getString(key: String, defaultValue: String?): String? = map[key] ?: defaultValue
+        override fun putString(key: String, value: String?) {
+            if (value == null) map.remove(key) else map[key] = value
+        }
+    }
 
     private class FakeSource : ComicSource {
         override val id: String = "local"
@@ -68,7 +80,8 @@ class DesktopAutoScrollTest {
         )
         val jsStore = JsPackStore(File(tempDir, "js"))
         val netStore = NetworkSourceStore(File(tempDir, "net.json"))
-        viewModel = DesktopViewModel(repository, jsStore, netStore)
+        testPrefs = MapKeyValuePrefs()
+        viewModel = DesktopViewModel(repository, jsStore, netStore, keyValuePrefs = testPrefs)
     }
 
     @After
@@ -104,14 +117,15 @@ class DesktopAutoScrollTest {
         // First image arrives with 800 x 5000 (ratio 6.25 >= 2.0) -> webtoon
         viewModel.recordImageAspectRatio(0, 800, 5000)
 
-        // AUTO switches to SCROLL and surfaces a toast (copy is locale-dependent, so only the
-        // presence of the notification is asserted here).
-        assertThat(viewModel.state.value.viewMode).isEqualTo(ViewMode.SCROLL)
+        // AUTO resolves effectively to SCROLL and surfaces a toast without mutating saved viewMode.
+        assertThat(viewModel.state.value.viewMode).isEqualTo(ViewMode.AUTO)
+        assertThat(viewModel.state.value.effectiveViewMode).isEqualTo(ViewMode.SCROLL)
         assertThat(viewModel.state.value.readerToastMessage).isNotNull()
 
-        // The explicit switch belongs to this episode only: the next one starts from AUTO again.
+        // The next episode resets aspect ratios and resolves from AUTO again.
         viewModel.openEpisode(ep2)
         assertThat(viewModel.state.value.viewMode).isEqualTo(ViewMode.AUTO)
+        assertThat(viewModel.state.value.effectiveViewMode).isEqualTo(ViewMode.PAGE)
         assertThat(viewModel.state.value.readerToastMessage).isNull()
 
         // Normal manga image (1000 x 1400 -> ratio 1.4 < 2.0) keeps the AUTO resolution.
@@ -179,7 +193,8 @@ class DesktopAutoScrollTest {
         // Second page (index 1) is a tall webtoon strip (800 x 4000, ratio 5.0 >= 2.0)
         viewModel.recordImageAspectRatio(1, 800, 4000)
 
-        assertThat(viewModel.state.value.viewMode).isEqualTo(ViewMode.SCROLL)
+        assertThat(viewModel.state.value.viewMode).isEqualTo(ViewMode.AUTO)
+        assertThat(viewModel.state.value.effectiveViewMode).isEqualTo(ViewMode.SCROLL)
         assertThat(viewModel.state.value.readerToastMessage).isNotNull()
     }
 
@@ -236,5 +251,24 @@ class DesktopAutoScrollTest {
 
         viewModel.recordImageAspectRatio(0, 920, 1000)
         assertThat(viewModel.state.value.effectiveViewMode).isEqualTo(ViewMode.DUAL)
+    }
+
+    @Test
+    fun desktopPersistsGlobalReaderDefaultsAcrossRestart() = runBlocking(Dispatchers.Main) {
+        viewModel.setViewMode(ViewMode.DUAL)
+        viewModel.controller.setReadDirection(ReadDirection.LEFT_TO_RIGHT)
+
+        val restarted = DesktopViewModel(
+            repository = repository,
+            jsPackStore = JsPackStore(File(tempDir, "js")),
+            networkSourceStore = NetworkSourceStore(File(tempDir, "net.json")),
+            keyValuePrefs = testPrefs,
+        )
+        try {
+            assertThat(restarted.state.value.viewMode).isEqualTo(ViewMode.DUAL)
+            assertThat(restarted.state.value.readDirection).isEqualTo(ReadDirection.LEFT_TO_RIGHT)
+        } finally {
+            restarted.close()
+        }
     }
 }

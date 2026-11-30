@@ -10,4 +10,6 @@ object ImageCacheConfig {
     const val THUMBNAIL_DISK_CACHE_MAX_BYTES: Long = 100L * 1024L * 1024L
     const val THUMBNAIL_DISK_CACHE_TARGET_BYTES: Long = 80L * 1024L * 1024L
     const val THUMBNAIL_MAX_EDGE_PX: Int = 480
+    const val DESKTOP_MEMORY_CACHE_MAX_BYTES: Long = 160L * 1024L * 1024L
+    const val MEMORY_CACHE_TRIM_DIVISOR: Int = 4
 }

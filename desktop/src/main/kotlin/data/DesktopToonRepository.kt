@@ -4,6 +4,7 @@ import com.comics8.core.data.SharedToonRepository
 import com.comics8.core.network.ToonClient
 import com.comics8.core.source.SourceBindingManager
 import com.comics8.core.source.SourceRegistry
+import com.comics8.core.storage.ComicLocalStore
 import com.comics8.shared.db.AppDatabase
 import com.comics8.shared.db.RoomComicLocalStore
 
@@ -17,9 +18,10 @@ class DesktopToonRepository(
     isSourceEnabled: (String) -> Boolean = { false },
     installedIds: () -> Set<String> = { sources.knownIds() },
     bindingManager: SourceBindingManager = SourceBindingManager.desktopGlobal,
+    store: ComicLocalStore = RoomComicLocalStore(database),
 ) : SharedToonRepository(
     client = client,
-    store = RoomComicLocalStore(database),
+    store = store,
     sourceSettings = DesktopSourcePrefs,
     syncManager = syncManager,
     downloadManager = downloadManager,
@@ -28,6 +30,4 @@ class DesktopToonRepository(
     isSourceEnabled = isSourceEnabled,
     installedIds = installedIds,
     bindingManager = bindingManager,
-    seenNotifiedKeyFallback = { item -> "${item.workId().storageKey()}|${item.updatedAt.orEmpty()}" },
-    upsertSeenOnSaveHistory = false,
 )

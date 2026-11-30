@@ -7,8 +7,6 @@ import coil3.decode.Decoder
 import coil3.decode.ImageSource
 import coil3.fetch.SourceFetchResult
 import coil3.request.Options
-import coil3.request.maxBitmapSize
-import coil3.size.Dimension
 import com.comics8.core.image.AvifDecoder
 import com.comics8.core.image.DecodedAvifBuffer
 import com.comics8.core.model.ImageTile
@@ -72,19 +70,20 @@ fun decodeToSkiaImage(bytes: ByteArray): Image? =
     }
 
 fun decodeAvifToSkiaImage(bytes: ByteArray): Image? =
-    AvifDecoder.decodeBuffer(bytes)?.let(::decodedAvifToSkiaImage)
+    AvifDecoder.decodeBuffer(bytes)?.let { decodedAvifToSkiaImage(it) }
 
-private fun decodedAvifToSkiaImage(decoded: DecodedAvifBuffer): Image {
-    val w = decoded.width
-    val h = decoded.height
-    val rgba = argbToRgba(decoded.argbPixels, w, h, sample = 1)
+private fun decodedAvifToSkiaImage(decoded: DecodedAvifBuffer, sample: Int = 1): Image {
+    val step = sample.coerceAtLeast(1)
+    val dstW = (decoded.width / step).coerceAtLeast(1)
+    val dstH = (decoded.height / step).coerceAtLeast(1)
+    val rgba = argbToRgba(decoded.argbPixels, decoded.width, decoded.height, sample = step)
     val info = ImageInfo(
-        width = w,
-        height = h,
+        width = dstW,
+        height = dstH,
         colorType = ColorType.RGBA_8888,
         alphaType = ColorAlphaType.UNPREMUL,
     )
-    return Image.makeRaster(info, rgba, w * 4)
+    return Image.makeRaster(info, rgba, dstW * 4)
 }
 
 private fun argbToRgba(
@@ -121,8 +120,11 @@ class SkiaAvifCoilDecoder(
         val decoded = AvifDecoder.decodeBufferCancellable(bytes) ?: error("Failed to decode AVIF")
 
         val (targetW, targetH) = computeTargetBitmapSize(decoded.width, decoded.height, options)
-        val bitmap = if (targetW == decoded.width && targetH == decoded.height) {
-            val rgba = argbToRgba(decoded.argbPixels, targetW, targetH, sample = 1)
+        val inSampleSize = computeAvifSampleSize(decoded.width, decoded.height, targetW, targetH)
+        val sampledW = (decoded.width / inSampleSize).coerceAtLeast(1)
+        val sampledH = (decoded.height / inSampleSize).coerceAtLeast(1)
+        val bitmap = if (sampledW == targetW && sampledH == targetH) {
+            val rgba = argbToRgba(decoded.argbPixels, decoded.width, decoded.height, sample = inSampleSize)
             val info = ImageInfo(
                 width = targetW,
                 height = targetH,
@@ -135,12 +137,12 @@ class SkiaAvifCoilDecoder(
                 setImmutable()
             }
         } else {
-            decodedAvifToSkiaImage(decoded).use { src ->
+            decodedAvifToSkiaImage(decoded, sample = inSampleSize).use { src ->
                 Surface.makeRasterN32Premul(targetW, targetH).use { surface ->
                     surface.canvas.clear(0xFFFFFFFF.toInt())
                     surface.canvas.drawImageRect(
                         src,
-                        Rect.makeWH(decoded.width.toFloat(), decoded.height.toFloat()),
+                        Rect.makeWH(src.width.toFloat(), src.height.toFloat()),
                         Rect.makeWH(targetW.toFloat(), targetH.toFloat()),
                         SamplingMode.LINEAR,
                         null,
@@ -189,7 +191,7 @@ class SkiaReaderTileDecoder(
         val src = try {
             Image.makeFromEncoded(bytes)
         } catch (_: Throwable) {
-            AvifDecoder.decodeBufferCancellable(bytes)?.let(::decodedAvifToSkiaImage)
+            AvifDecoder.decodeBufferCancellable(bytes)?.let { decodedAvifToSkiaImage(it) }
         } ?: error("Failed to decode image slice")
         return src.use {
             val sourceWidth = src.width.coerceAtLeast(1)
@@ -198,11 +200,11 @@ class SkiaReaderTileDecoder(
             if (rows.isEmpty()) error("Empty image slice")
 
             val rowCount = rows.count()
-            val widthScale = maxWidthPx().let { maxW ->
+            val widthScale = options.maxTileWidthPx().let { maxW ->
                 if (sourceWidth > maxW) maxW.toFloat() / sourceWidth else 1.0f
             }
-            val heightScale = if (rowCount > MAX_TILE_HEIGHT_PX) {
-                MAX_TILE_HEIGHT_PX.toFloat() / rowCount
+            val heightScale = if (rowCount > READER_MAX_TILE_HEIGHT_PX) {
+                READER_MAX_TILE_HEIGHT_PX.toFloat() / rowCount
             } else {
                 1.0f
             }
@@ -231,11 +233,6 @@ class SkiaReaderTileDecoder(
         }
     }
 
-    private fun maxWidthPx(): Int {
-        val width = (options.maxBitmapSize.width as? Dimension.Pixels)?.px ?: return Int.MAX_VALUE
-        return width.coerceAtLeast(1)
-    }
-
     class Factory : Decoder.Factory {
         override fun create(result: SourceFetchResult, options: Options, imageLoader: ImageLoader): Decoder? {
             val tile = options.extras[ReaderTileKey] ?: return null
@@ -246,7 +243,6 @@ class SkiaReaderTileDecoder(
     }
 
     private companion object {
-        const val MAX_TILE_HEIGHT_PX = 4096
         val REGION_DECODABLE_MIME_TYPES = setOf("image/jpeg", "image/jpg", "image/png", "image/webp", "image/avif")
     }
 }

@@ -53,18 +53,14 @@ fun HistoryPane(
     state: AppUiState,
     controller: SharedAppController,
     modifier: Modifier = Modifier,
-    onAddSource: (() -> Unit)? = null,
     onImportJs: (() -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
     when {
-        !state.packsReady -> {
-            LoadingPane(modifier = modifier)
-        }
         state.activeSourceId == null -> {
             EmptySourcePane(
                 modifier = modifier,
-                onAddSource = onAddSource ?: controller::openAddSourceSheet,
+                onAddSource = controller::openSourceManager,
                 onImportJs = onImportJs,
             )
         }

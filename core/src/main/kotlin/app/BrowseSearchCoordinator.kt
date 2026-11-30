@@ -17,6 +17,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 
 internal class BrowseSearchCoordinator(
     private val controller: SharedAppController,
@@ -31,8 +32,8 @@ internal class BrowseSearchCoordinator(
     private var episodeJob: Job? = null
     private var suggestJob: Job? = null
 
-    private val catalogCache = mutableMapOf<BrowseTab, List<ToonItem>>()
-    private val catalogPages = mutableMapOf<BrowseTab, Pair<Int, Int>>()
+    private val catalogCache = ConcurrentHashMap<BrowseTab, List<ToonItem>>()
+    private val catalogPages = ConcurrentHashMap<BrowseTab, Pair<Int, Int>>()
 
     var lastViewedSeries: ToonItem? = null
     var lastViewedEpisodePage: Int = 1
@@ -99,7 +100,7 @@ internal class BrowseSearchCoordinator(
                 episodes = emptyList(),
                 error = null,
                 searchQuery = null,
-                searchInput = if (platform.collapseSearchClearsActiveSearch) it.searchInput else "",
+                searchInput = "",
                 searchExpanded = false,
                 currentEpisode = null,
                 readerImages = emptyList(),
@@ -151,7 +152,7 @@ internal class BrowseSearchCoordinator(
     fun toggleSearchBar() {
         val current = state.value
         if (current.searchExpanded) {
-            if (platform.collapseSearchClearsActiveSearch && current.isSearch) {
+            if (current.isSearch) {
                 current.tab?.let { selectTab(it) }
             } else {
                 state.update { it.copy(searchExpanded = false, searchInput = "", searchSuggestions = emptyList()) }
@@ -224,7 +225,7 @@ internal class BrowseSearchCoordinator(
     fun refresh(force: Boolean = false) {
         controller.syncBackupUpdate.checkForUpdate()
         platform.clearImageFailures()
-        if (!force && state.value.screen == AppScreen.Reader && !platform.refreshReaderUsesAsRefresh) {
+        if (state.value.screen == AppScreen.Reader) {
             controller.readerSession.refreshReaderImages()
             return
         }
@@ -234,14 +235,9 @@ internal class BrowseSearchCoordinator(
             clearCatalogCaches()
         }
         val current = state.value
-        if (current.screen == AppScreen.Reader) {
-            val episode = current.currentEpisode ?: return
-            controller.readerSession.loadReaderImages(episode, asRefresh = true)
-            return
-        }
         if (current.screen == AppScreen.Series) {
             val series = current.series ?: return
-            loadEpisodes(series, current.episodePage, asRefresh = platform.refreshReaderUsesAsRefresh)
+            loadEpisodes(series, current.episodePage, asRefresh = true)
             return
         }
         if (current.screen == AppScreen.Browse) {
@@ -249,14 +245,14 @@ internal class BrowseSearchCoordinator(
         }
         if (current.isSearch) {
             val q = current.searchQuery.orEmpty()
-            if (q.isNotEmpty()) runSearch(q, asRefresh = platform.refreshReaderUsesAsRefresh && current.items.isNotEmpty())
+            if (q.isNotEmpty()) runSearch(q, asRefresh = current.items.isNotEmpty())
             return
         }
-        if (!force && !platform.refreshReaderUsesAsRefresh) {
+        if (!force) {
             current.tab?.let { catalogCache.remove(it) }
         }
         val targetPage = if (force) 1 else current.page
-        val asRefresh = if (platform.refreshReaderUsesAsRefresh) (!force && current.items.isNotEmpty()) else true
+        val asRefresh = !force && current.items.isNotEmpty()
         loadPage(targetPage, replace = true, asRefresh = asRefresh)
     }
 
@@ -335,8 +331,8 @@ internal class BrowseSearchCoordinator(
                 episodeError = null,
                 seriesFavorited = false,
                 highlightedEpisodeId = item.entryEpisodeId,
-                viewMode = if (platform.persistGlobalReaderDefaults) controller.resolveTargetViewMode() else it.viewMode,
-                readDirection = if (platform.persistGlobalReaderDefaults) controller.globalReadDirection else it.readDirection,
+                viewMode = controller.resolveTargetViewMode(),
+                readDirection = controller.globalReadDirection,
                 downloadedWrIds = emptySet(),
             )
         }
@@ -375,6 +371,9 @@ internal class BrowseSearchCoordinator(
     fun toggleFavorite(item: ToonItem) {
         scope.launch {
             val favorited = repository.toggleFavorite(item) ?: return@launch
+            var updatedTab: BrowseTab? = null
+            var updatedVisible: List<ToonItem>? = null
+            var invalidateFavoriteCache = false
             state.update { current ->
                 val updated = current.items.map { row ->
                     if (row.workId() == item.workId()) row.copy(isFavorite = favorited) else row
@@ -389,16 +388,26 @@ internal class BrowseSearchCoordinator(
                 } else {
                     updated
                 }
-                if (current.tab !is BrowseTab.Favorite) {
-                    catalogCache.remove(BrowseTab.Favorite(item.sourceId.ifBlank { WorkId.DEFAULT_SOURCE }))
-                }
+                invalidateFavoriteCache = current.tab !is BrowseTab.Favorite
                 if (!current.isSearch) {
-                    current.tab?.let { catalogCache[it] = visible }
+                    updatedTab = current.tab
+                    updatedVisible = visible
+                } else {
+                    updatedTab = null
+                    updatedVisible = null
                 }
                 current.copy(
                     seriesFavorited = if (current.series?.workId() == item.workId()) favorited else current.seriesFavorited,
                     items = visible,
                 )
+            }
+            if (invalidateFavoriteCache) {
+                catalogCache.remove(BrowseTab.Favorite(item.sourceId.ifBlank { WorkId.DEFAULT_SOURCE }))
+            }
+            val tab = updatedTab
+            val visible = updatedVisible
+            if (tab != null && visible != null) {
+                catalogCache[tab] = visible
             }
         }
     }
@@ -505,8 +514,8 @@ internal class BrowseSearchCoordinator(
         loadJob = scope.launch {
             state.update {
                 it.copy(
-                    loading = if (asRefresh) (it.items.isEmpty() || !asRefresh) else (if (replace) it.items.isEmpty() else true),
-                    refreshing = asRefresh || (replace && it.items.isNotEmpty() && !platform.refreshReaderUsesAsRefresh),
+                    loading = if (asRefresh) it.items.isEmpty() else (if (replace) it.items.isEmpty() else true),
+                    refreshing = asRefresh,
                     error = null,
                     page = targetPage,
                     showPageJump = false,
@@ -514,7 +523,7 @@ internal class BrowseSearchCoordinator(
             }
             try {
                 val result = repository.loadListing(tab, targetPage)
-                if (result.items.isNotEmpty() && (platform.markSeenOnFavoriteTab || tab !is BrowseTab.Favorite)) {
+                if (result.items.isNotEmpty()) {
                     repository.markSeen(result.items)
                 }
                 catalogCache[tab] = result.items
@@ -695,23 +704,7 @@ internal class BrowseSearchCoordinator(
                     nextEpisodeHref = nextEp?.href,
                     hasNew = progress.hasNew,
                 )
-                repository.saveHistoryRecord(created)
-                val (progressText, readCount) = controller.listingProgress(
-                    item.sourceId,
-                    created.lastReadOrder,
-                    total,
-                    item.workId(),
-                )
-                state.update { curr ->
-                    val updatedItems = curr.items.map { row ->
-                        if (row.workId() == item.workId()) row.copy(readProgress = progressText) else row
-                    }
-                    curr.copy(
-                        items = updatedItems,
-                        seriesHistory = if (curr.series?.workId() == item.workId()) created else curr.seriesHistory,
-                        readCounts = curr.readCounts.withCount(item.workId(), readCount),
-                    )
-                }
+                commitHistoryProgress(item, created, total)
             } else {
                 val (progressText, _) = controller.listingProgress(
                     item.sourceId,
@@ -737,29 +730,19 @@ internal class BrowseSearchCoordinator(
         val safeOrder = if (shouldElevate) derivedOrder else candidateOrder
         val hasNew = if (shouldElevate) total.needsRefresh(safeOrder) else mergedProgress.hasNew
 
-        val updatedWrId = if (shouldElevate && latestRead != null) latestRead.wrId else existing.lastWrId
-        val updatedTitle = if (shouldElevate && latestRead != null) latestRead.title else existing.lastEpisodeTitle
-        val updatedHref = if (shouldElevate && latestRead != null) latestRead.href else existing.lastEpisodeHref
-        val updatedReadAt = if (shouldElevate && latestRead != null) {
-            maxOf(existing.lastReadAt, latestRead.readAt ?: 0L)
+        val elevatedRead = if (shouldElevate) latestRead else null
+        val updatedWrId = elevatedRead?.wrId ?: existing.lastWrId
+        val updatedTitle = elevatedRead?.title ?: existing.lastEpisodeTitle
+        val updatedHref = elevatedRead?.href ?: existing.lastEpisodeHref
+        val updatedReadAt = if (elevatedRead != null) {
+            maxOf(existing.lastReadAt, elevatedRead.readAt ?: 0L)
         } else {
             existing.lastReadAt
         }
-        val nextIndex = if (shouldElevate) derivedPosition.nextEpisodeIndex else null
-        val updatedNextWrId = if (nextIndex != null) {
-            rawEpisodes.getOrNull(nextIndex)?.wrId ?: existing.nextWrId
+        val nextEp = if (shouldElevate) {
+            derivedPosition.nextEpisodeIndex?.let { rawEpisodes.getOrNull(it) }
         } else {
-            existing.nextWrId
-        }
-        val updatedNextTitle = if (nextIndex != null) {
-            rawEpisodes.getOrNull(nextIndex)?.title ?: existing.nextEpisodeTitle
-        } else {
-            existing.nextEpisodeTitle
-        }
-        val updatedNextHref = if (nextIndex != null) {
-            rawEpisodes.getOrNull(nextIndex)?.href ?: existing.nextEpisodeHref
-        } else {
-            existing.nextEpisodeHref
+            null
         }
 
         if (existing.totalEpisodes != total.count ||
@@ -776,53 +759,58 @@ internal class BrowseSearchCoordinator(
                 lastEpisodeTitle = updatedTitle,
                 lastEpisodeHref = updatedHref,
                 lastReadAt = updatedReadAt,
-                nextWrId = updatedNextWrId,
-                nextEpisodeTitle = updatedNextTitle,
-                nextEpisodeHref = updatedNextHref,
+                nextWrId = nextEp?.wrId ?: existing.nextWrId,
+                nextEpisodeTitle = nextEp?.title ?: existing.nextEpisodeTitle,
+                nextEpisodeHref = nextEp?.href ?: existing.nextEpisodeHref,
             )
-            repository.saveHistoryRecord(updated)
-            val (progressText, readCount) = controller.listingProgress(
-                item.sourceId,
-                updated.lastReadOrder,
-                total,
-                item.workId(),
+            commitHistoryProgress(item, updated, total)
+        }
+    }
+
+    private suspend fun commitHistoryProgress(
+        item: ToonItem,
+        record: ReadHistoryRecord,
+        total: EpisodeListingTotal,
+    ) {
+        repository.saveHistoryRecord(record)
+        val (progressText, readCount) = controller.listingProgress(
+            item.sourceId,
+            record.lastReadOrder,
+            total,
+            item.workId(),
+        )
+        state.update { curr ->
+            val updatedItems = curr.items.map { row ->
+                if (row.workId() == item.workId()) row.copy(readProgress = progressText) else row
+            }
+            curr.copy(
+                items = updatedItems,
+                seriesHistory = if (curr.series?.workId() == item.workId()) record else curr.seriesHistory,
+                readCounts = curr.readCounts.withCount(item.workId(), readCount),
             )
-            state.update { curr ->
-                val updatedItems = curr.items.map { row ->
-                    if (row.workId() == item.workId()) row.copy(readProgress = progressText) else row
-                }
-                curr.copy(
-                    items = updatedItems,
-                    seriesHistory = if (curr.series?.workId() == item.workId()) updated else curr.seriesHistory,
-                    readCounts = curr.readCounts.withCount(item.workId(), readCount),
-                )
+        }
+    }
+
+    private fun updateCachedListingIfActive(
+        transform: (List<ToonItem>) -> List<ToonItem>,
+    ) {
+        val curr = state.value
+        if (!curr.isSearch) {
+            curr.tab?.let { tab ->
+                catalogCache.computeIfPresent(tab) { _, cached -> transform(cached) }
             }
         }
     }
 
     private fun updateThumbnailIfBlank(workId: WorkId, thumbUrl: String) {
         if (thumbUrl.isBlank()) return
+        val applyThumb: (List<ToonItem>) -> List<ToonItem> = { list ->
+            list.map { row ->
+                if (row.workId() == workId && row.thumbUrl.isBlank()) row.copy(thumbUrl = thumbUrl) else row
+            }
+        }
         state.update { curr ->
-            val updatedItems = curr.items.map { row ->
-                if (row.workId() == workId && row.thumbUrl.isBlank()) {
-                    row.copy(thumbUrl = thumbUrl)
-                } else {
-                    row
-                }
-            }
-            if (!curr.isSearch) {
-                curr.tab?.let { tab ->
-                    catalogCache[tab]?.let { cached ->
-                        catalogCache[tab] = cached.map { row ->
-                            if (row.workId() == workId && row.thumbUrl.isBlank()) {
-                                row.copy(thumbUrl = thumbUrl)
-                            } else {
-                                row
-                            }
-                        }
-                    }
-                }
-            }
+            val updatedItems = applyThumb(curr.items)
             val updatedSeries = if (curr.series?.workId() == workId && curr.series.thumbUrl.isBlank()) {
                 curr.series.copy(thumbUrl = thumbUrl)
             } else {
@@ -830,6 +818,7 @@ internal class BrowseSearchCoordinator(
             }
             curr.copy(items = updatedItems, series = updatedSeries)
         }
+        updateCachedListingIfActive(applyThumb)
     }
 
     private fun triggerEpisodeCountSync(items: List<ToonItem>) {
@@ -837,36 +826,23 @@ internal class BrowseSearchCoordinator(
             items,
             onThumbnailResolved = ::updateThumbnailIfBlank,
             onUpdated = { workId, total, progressText ->
-                state.update { curr ->
-                    val updatedItems = curr.items.map { row ->
+                val applyProgress: (List<ToonItem>) -> List<ToonItem> = { list ->
+                    list.map { row ->
                         if (row.workId() == workId) row.copy(readProgress = progressText) else row
                     }
-                    if (!curr.isSearch) {
-                        curr.tab?.let { tab ->
-                            catalogCache[tab]?.let { cached ->
-                                catalogCache[tab] = cached.map { row ->
-                                    if (row.workId() == workId) row.copy(readProgress = progressText) else row
-                                }
-                            }
-                        }
-                    }
+                }
+                state.update { curr ->
                     curr.copy(
-                        items = updatedItems,
+                        items = applyProgress(curr.items),
                         catalogTotals = curr.catalogTotals + (workId.storageKey() to total),
                         seriesHistory = if (curr.series?.workId() == workId) {
-                            curr.seriesHistory?.let { currHist ->
-                                val merged = RepositoryTransforms.historyProgress(currHist.lastReadOrder, total)
-                                currHist.copy(
-                                    totalEpisodes = total.count,
-                                    lastReadOrder = merged.lastReadOrder,
-                                    hasNew = merged.hasNew,
-                                )
-                            }
+                            curr.seriesHistory?.withMergedTotal(total)
                         } else {
                             curr.seriesHistory
                         },
                     )
                 }
+                updateCachedListingIfActive(applyProgress)
             },
         )
     }

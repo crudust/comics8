@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
@@ -52,6 +53,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -96,6 +98,9 @@ import com.comics8.shared.ui.image.ReaderImage
 import com.comics8.shared.ui.settings.ReaderSettingsPane
 import com.comics8.shared.ui.theme.LocalStrings
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -106,21 +111,77 @@ data class ReaderPlatformConfig(
     val compactTopBar: Boolean = false,
     val pagerUserScrollEnabled: Boolean = true,
     val respectTapZonePreference: Boolean = true,
-    val tapEdgeFraction: Float = 0.35f,
     val indicatorAlignment: Alignment = Alignment.BottomEnd,
     val scrollPlaceholderMinHeight: Dp = 480.dp,
-    val singlePreloadOffsets: List<Int> = listOf(2, 3),
-    val dualPreloadOffsets: List<Int> = listOf(2),
-    val retryReopensEpisode: Boolean = false,
     val showBottomBarIcons: Boolean = false,
-    val showFooterEpisodeListButton: Boolean = true,
     val showViewerOptionsSheet: Boolean = false,
-    val showReaderToast: Boolean = false,
     val applyNavigationBarsPadding: Boolean = false,
 )
 
+private const val TAP_EDGE_FRACTION = 0.35f
+private const val READER_PRELOAD_DEBOUNCE_MS = 120L
+private val SINGLE_PRELOAD_OFFSETS = listOf(2, 3)
+private val DUAL_PRELOAD_OFFSETS = listOf(2)
+
 /** Reading position inside one page image, so tiling plan changes never move the reader. */
 private data class ReaderScrollAnchor(val imageIndex: Int, val tileCount: Int)
+
+private data class PreloadTarget(
+    val imageIndex: Int,
+    val url: String,
+    val maxBitmapSize: CoilSize,
+)
+
+@Composable
+private fun RestoreEpisodePositionEffect(
+    wrId: String?,
+    isReady: Boolean,
+    lastReadPage: Int,
+    onRestore: suspend (targetPage: Int) -> Unit,
+) {
+    var restoredWrId by remember { mutableStateOf<String?>(null) }
+    val currentOnRestore by rememberUpdatedState(onRestore)
+    LaunchedEffect(wrId, isReady) {
+        if (wrId != null && wrId != restoredWrId && isReady) {
+            restoredWrId = wrId
+            currentOnRestore(lastReadPage)
+        }
+    }
+}
+
+@Composable
+private fun PreloadReaderImagesEffect(
+    currentPage: Int,
+    readerImages: List<String>,
+    sizeKey: Any?,
+    resolveTargets: () -> List<PreloadTarget>,
+    onDimensionsLoaded: (imageIndex: Int, width: Int, height: Int) -> Unit,
+) {
+    val platformContext = LocalPlatformContext.current
+    val currentResolveTargets by rememberUpdatedState(resolveTargets)
+    val currentOnDimensionsLoaded by rememberUpdatedState(onDimensionsLoaded)
+    LaunchedEffect(currentPage, readerImages, sizeKey) {
+        delay(READER_PRELOAD_DEBOUNCE_MS)
+        val imageLoader = SingletonImageLoader.get(platformContext)
+        val targets = currentResolveTargets().distinctBy { it.url }
+        if (targets.isEmpty()) return@LaunchedEffect
+        coroutineScope {
+            targets.map { target ->
+                async {
+                    val result = imageLoader.execute(
+                        ImageRequest.Builder(platformContext)
+                            .data(target.url)
+                            .readerImageSizing(target.maxBitmapSize)
+                            .build(),
+                    )
+                    if (result is SuccessResult && result.image.width > 0 && result.image.height > 0) {
+                        currentOnDimensionsLoaded(target.imageIndex, result.image.width, result.image.height)
+                    }
+                }
+            }.awaitAll()
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -161,13 +222,7 @@ fun SharedReaderPane(
                     message = state.readerError.orEmpty(),
                     actionLabel = strings.actionRetry,
                     modifier = Modifier.fillMaxSize(),
-                    onRetry = {
-                        if (config.retryReopensEpisode) {
-                            state.currentEpisode?.let(controller::openEpisode) ?: controller.refresh()
-                        } else {
-                            controller.refresh()
-                        }
-                    },
+                    onRetry = controller::refresh,
                 )
             state.readerImages.isEmpty() ->
                 ErrorPane(
@@ -213,30 +268,28 @@ fun SharedReaderPane(
             }
         }
 
-        if (config.showReaderToast) {
-            val toast = state.readerToastMessage
-            AnimatedVisibility(
-                visible = toast != null,
-                enter = fadeIn() + slideInVertically(initialOffsetY = { -it }),
-                exit = fadeOut() + slideOutVertically(targetOffsetY = { -it }),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 28.dp),
-            ) {
-                if (toast != null) {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.92f),
-                        shadowElevation = 6.dp,
-                    ) {
-                        Text(
-                            text = toast,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.inverseOnSurface,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                        )
-                    }
+        val toast = state.readerToastMessage
+        AnimatedVisibility(
+            visible = toast != null,
+            enter = fadeIn() + slideInVertically(initialOffsetY = { -it }),
+            exit = fadeOut() + slideOutVertically(targetOffsetY = { -it }),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 28.dp),
+        ) {
+            if (toast != null) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.92f),
+                    shadowElevation = 6.dp,
+                ) {
+                    Text(
+                        text = toast,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.inverseOnSurface,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                    )
                 }
             }
         }
@@ -289,7 +342,7 @@ private fun SharedReaderScrollPane(
     ) {
         val contentWidthPx = (constraints.maxWidth * config.scrollContentWidthFraction).toInt().coerceAtLeast(1)
         val viewportHeightPx = constraints.maxHeight
-        val readerMaxBitmapSize = rememberReaderMaxBitmapSize(constraints.maxWidth, constraints.maxHeight)
+        val readerMaxBitmapSize = rememberReaderMaxBitmapSize(contentWidthPx, constraints.maxHeight)
         val tiles = remember(state.readerImages.size, state.imageAspectRatios, contentWidthPx, viewportHeightPx) {
             ReaderTiles.buildScrollItems(
                 imageCount = state.readerImages.size,
@@ -363,28 +416,30 @@ private fun SharedReaderScrollPane(
             if (target != listState.firstVisibleItemIndex) listState.scrollToItem(target)
         }
 
-        var restoredWrId by remember { mutableStateOf<String?>(null) }
-        LaunchedEffect(state.currentEpisode?.wrId, tiles.isNotEmpty()) {
-            val wrId = state.currentEpisode?.wrId
-            if (wrId != null && wrId != restoredWrId && tiles.isNotEmpty()) {
-                restoredWrId = wrId
-                val target = state.currentEpisode?.lastReadPage ?: 0
-                if (target > 0) {
-                    val targetItem = currentTiles.indexOfFirst { it.imageIndex >= target }.coerceAtLeast(0)
-                    if (targetItem != listState.firstVisibleItemIndex) {
-                        listState.scrollToItem(targetItem)
-                    }
+        RestoreEpisodePositionEffect(
+            wrId = state.currentEpisode?.wrId,
+            isReady = tiles.isNotEmpty(),
+            lastReadPage = state.currentEpisode?.lastReadPage ?: 0,
+        ) { target ->
+            if (target > 0) {
+                val targetItem = currentTiles.indexOfFirst { it.imageIndex >= target }.coerceAtLeast(0)
+                if (targetItem != listState.firstVisibleItemIndex) {
+                    listState.scrollToItem(targetItem)
                 }
             }
         }
 
-        LaunchedEffect(listState.firstVisibleItemIndex, tiles) {
+        val currentImageIndex by remember(listState) {
+            derivedStateOf {
+                currentTiles.getOrNull(listState.firstVisibleItemIndex)?.imageIndex ?: 0
+            }
+        }
+        LaunchedEffect(state.currentEpisode?.wrId, currentImageIndex, tiles.isNotEmpty()) {
             if (tiles.isNotEmpty()) {
-                controller.savePage(currentTiles.getOrNull(listState.firstVisibleItemIndex)?.imageIndex ?: 0)
+                controller.savePage(currentImageIndex)
             }
         }
 
-        val currentImageIndex = tiles.getOrNull(listState.firstVisibleItemIndex)?.imageIndex ?: 0
         val currentRangeText = remember(currentImageIndex, totalImages) {
             if (totalImages > 0) "${(currentImageIndex + 1).coerceAtMost(totalImages)} / $totalImages" else ""
         }
@@ -436,7 +491,6 @@ private fun SharedReaderScrollPane(
                 item {
                     SharedReaderFooter(
                         state = state,
-                        config = config,
                         onPrev = controller::openPrevEpisode,
                         onNext = controller::openNextEpisode,
                         onClose = controller::closeReader,
@@ -571,8 +625,8 @@ private fun SharedReaderPagedLayout(
             currentIsR2L
         }
         when {
-            tapX < width * config.tapEdgeFraction -> if (isNextOnLeft) onAdvance() else onRetreat()
-            tapX > width * (1f - config.tapEdgeFraction) -> if (isNextOnLeft) onRetreat() else onAdvance()
+            tapX < width * TAP_EDGE_FRACTION -> if (isNextOnLeft) onAdvance() else onRetreat()
+            tapX > width * (1f - TAP_EDGE_FRACTION) -> if (isNextOnLeft) onRetreat() else onAdvance()
             else -> {
                 controlsVisible = !controlsVisible
                 nextPromptVisible = false
@@ -677,9 +731,11 @@ private fun SharedReaderSinglePagePane(
     val strings = LocalStrings.current
     val isR2L = state.readDirection == ReadDirection.RIGHT_TO_LEFT
     val effectiveSplitMode = if (splitWidePages) SplitMode.SLICE else SplitMode.FIT
-    val slices = remember(state.readerImages.size, state.imageAspectRatios, effectiveSplitMode, state.readDirection) {
-        buildSinglePageSlices(state.readerImages.size, state.imageAspectRatios, effectiveSplitMode, state.readDirection)
+    val sliceAspectRatios = if (splitWidePages) state.imageAspectRatios else emptyMap()
+    val slices = remember(state.readerImages.size, sliceAspectRatios, effectiveSplitMode, state.readDirection) {
+        buildSinglePageSlices(state.readerImages.size, sliceAspectRatios, effectiveSplitMode, state.readDirection)
     }
+    val currentSlices by rememberUpdatedState(slices)
     val initialPage = remember(state.currentEpisode?.wrId) {
         val targetPage = state.currentEpisode?.lastReadPage ?: 0
         val idx = slices.indexOfFirst { it.imageIndex >= targetPage }
@@ -690,16 +746,14 @@ private fun SharedReaderSinglePagePane(
         pageCount = { slices.size.coerceAtLeast(1) },
     )
 
-    var restoredWrId by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(state.currentEpisode?.wrId, state.readerImages.isNotEmpty()) {
-        val wrId = state.currentEpisode?.wrId
-        if (wrId != null && wrId != restoredWrId && state.readerImages.isNotEmpty()) {
-            restoredWrId = wrId
-            val target = state.currentEpisode?.lastReadPage ?: 0
-            val idx = slices.indexOfFirst { it.imageIndex >= target }
-            if (idx in 0 until pagerState.pageCount && idx != pagerState.currentPage) {
-                pagerState.scrollToPage(idx)
-            }
+    RestoreEpisodePositionEffect(
+        wrId = state.currentEpisode?.wrId,
+        isReady = state.readerImages.isNotEmpty(),
+        lastReadPage = state.currentEpisode?.lastReadPage ?: 0,
+    ) { target ->
+        val idx = currentSlices.indexOfFirst { it.imageIndex >= target }
+        if (idx in 0 until pagerState.pageCount && idx != pagerState.currentPage) {
+            pagerState.scrollToPage(idx)
         }
     }
 
@@ -720,17 +774,15 @@ private fun SharedReaderSinglePagePane(
         }
     }
 
-    LaunchedEffect(pagerState.currentPage, slices) {
-        if (state.readerImages.isNotEmpty() && slices.isNotEmpty()) {
-            val slice = slices.getOrNull(pagerState.currentPage)
-            if (slice != null) {
-                controller.savePage(slice.imageIndex)
-            }
+    val currentImageIndex by remember(pagerState) {
+        derivedStateOf { currentSlices.getOrNull(pagerState.currentPage)?.imageIndex }
+    }
+    LaunchedEffect(state.currentEpisode?.wrId, currentImageIndex, state.readerImages.isNotEmpty()) {
+        val imageIndex = currentImageIndex
+        if (state.readerImages.isNotEmpty() && imageIndex != null) {
+            controller.savePage(imageIndex)
         }
     }
-
-    val currentSlices by rememberUpdatedState(slices)
-    val platformContext = LocalPlatformContext.current
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val readerMaxBitmapSize = rememberReaderMaxBitmapSize(
@@ -738,24 +790,19 @@ private fun SharedReaderSinglePagePane(
             constraints.maxHeight,
             isSplitSpread = splitWidePages,
         )
-        LaunchedEffect(pagerState.currentPage, state.readerImages, readerMaxBitmapSize) {
-            val imageLoader = SingletonImageLoader.get(platformContext)
-            val targets = config.singlePreloadOffsets.mapNotNull { offset ->
-                val nextSlice = currentSlices.getOrNull(pagerState.currentPage + offset) ?: return@mapNotNull null
-                val url = state.readerImages.getOrNull(nextSlice.imageIndex) ?: return@mapNotNull null
-                nextSlice.imageIndex to url
-            }.distinctBy { it.second }
-            for ((imageIndex, targetUrl) in targets) {
-                val request = ImageRequest.Builder(platformContext)
-                    .data(targetUrl)
-                    .readerImageSizing(readerMaxBitmapSize)
-                    .build()
-                val result = imageLoader.execute(request)
-                if (result is SuccessResult && result.image.width > 0 && result.image.height > 0) {
-                    controller.recordImageAspectRatio(imageIndex, result.image.width, result.image.height)
+        PreloadReaderImagesEffect(
+            currentPage = pagerState.currentPage,
+            readerImages = state.readerImages,
+            sizeKey = readerMaxBitmapSize,
+            resolveTargets = {
+                SINGLE_PRELOAD_OFFSETS.mapNotNull { offset ->
+                    val nextSlice = currentSlices.getOrNull(pagerState.currentPage + offset) ?: return@mapNotNull null
+                    val url = state.readerImages.getOrNull(nextSlice.imageIndex) ?: return@mapNotNull null
+                    PreloadTarget(nextSlice.imageIndex, url, readerMaxBitmapSize)
                 }
-            }
-        }
+            },
+            onDimensionsLoaded = controller::recordImageAspectRatio,
+        )
 
         SharedReaderPagedLayout(
             state = state,
@@ -824,7 +871,8 @@ private fun SharedReaderDualPagePane(
     val spreads = remember(state.readerImages.size, state.imageAspectRatios) {
         buildDualSpreads(state.readerImages.size, state.imageAspectRatios)
     }
-    val initialSpread = remember(state.currentEpisode?.wrId, spreads) {
+    val currentSpreads by rememberUpdatedState(spreads)
+    val initialSpread = remember(state.currentEpisode?.wrId) {
         val target = state.currentEpisode?.lastReadPage ?: 0
         val found = spreads.indexOfFirst { spread ->
             when (spread) {
@@ -839,39 +887,36 @@ private fun SharedReaderDualPagePane(
         pageCount = { spreads.size.coerceAtLeast(1) },
     )
 
-    LaunchedEffect(pagerState.currentPage, spreads) {
-        if (state.readerImages.isNotEmpty() && spreads.isNotEmpty()) {
-            val spread = spreads.getOrNull(pagerState.currentPage)
-            val firstPageIndex = when (spread) {
-                is DualSpread.Single -> spread.index
-                is DualSpread.Dual -> spread.firstIndex
-                null -> 0
+    val currentSpreadPageRange by remember(pagerState) {
+        derivedStateOf {
+            when (val spread = currentSpreads.getOrNull(pagerState.currentPage)) {
+                is DualSpread.Single -> spread.index to spread.index
+                is DualSpread.Dual -> spread.firstIndex to spread.secondIndex
+                null -> null
             }
-            val lastVisible = when (spread) {
-                is DualSpread.Single -> spread.index
-                is DualSpread.Dual -> spread.secondIndex
-                null -> 0
-            }
-            controller.savePage(firstPageIndex, seenThroughPage = lastVisible)
+        }
+    }
+    LaunchedEffect(state.currentEpisode?.wrId, currentSpreadPageRange, state.readerImages.isNotEmpty()) {
+        val range = currentSpreadPageRange
+        if (state.readerImages.isNotEmpty() && range != null) {
+            controller.savePage(range.first, seenThroughPage = range.second)
         }
     }
 
-    var restoredWrId by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(state.currentEpisode?.wrId, state.readerImages.isNotEmpty()) {
-        val wrId = state.currentEpisode?.wrId
-        if (wrId != null && wrId != restoredWrId && state.readerImages.isNotEmpty()) {
-            restoredWrId = wrId
-            val target = state.currentEpisode?.lastReadPage ?: 0
-            if (target > 0) {
-                val idx = spreads.indexOfFirst { spread ->
-                    when (spread) {
-                        is DualSpread.Single -> spread.index >= target
-                        is DualSpread.Dual -> spread.secondIndex >= target
-                    }
+    RestoreEpisodePositionEffect(
+        wrId = state.currentEpisode?.wrId,
+        isReady = state.readerImages.isNotEmpty(),
+        lastReadPage = state.currentEpisode?.lastReadPage ?: 0,
+    ) { target ->
+        if (target > 0) {
+            val idx = currentSpreads.indexOfFirst { spread ->
+                when (spread) {
+                    is DualSpread.Single -> spread.index >= target
+                    is DualSpread.Dual -> spread.secondIndex >= target
                 }
-                if (idx in 0 until pagerState.pageCount && idx != pagerState.currentPage) {
-                    pagerState.scrollToPage(idx)
-                }
+            }
+            if (idx in 0 until pagerState.pageCount && idx != pagerState.currentPage) {
+                pagerState.scrollToPage(idx)
             }
         }
     }
@@ -899,37 +944,43 @@ private fun SharedReaderDualPagePane(
         }
     }
 
-    val currentSpreads by rememberUpdatedState(spreads)
-    val platformContext = LocalPlatformContext.current
-
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val readerMaxBitmapSize = rememberReaderMaxBitmapSize(constraints.maxWidth, constraints.maxHeight)
-        LaunchedEffect(pagerState.currentPage, state.readerImages, readerMaxBitmapSize) {
-            val imageLoader = SingletonImageLoader.get(platformContext)
-            val targets = config.dualPreloadOffsets.flatMap { offset ->
-                when (val nextSpread = currentSpreads.getOrNull(pagerState.currentPage + offset)) {
-                    is DualSpread.Single -> listOfNotNull(
-                        state.readerImages.getOrNull(nextSpread.index)?.let { nextSpread.index to it },
-                    )
-                    is DualSpread.Dual -> listOfNotNull(
-                        state.readerImages.getOrNull(nextSpread.firstIndex)?.let { nextSpread.firstIndex to it },
-                        state.readerImages.getOrNull(nextSpread.secondIndex)?.let { nextSpread.secondIndex to it },
-                    )
-                    null -> emptyList()
+        val dualHalfMaxBitmapSize = rememberReaderMaxBitmapSize(
+            (constraints.maxWidth / 2).coerceAtLeast(1),
+            constraints.maxHeight,
+        )
+        PreloadReaderImagesEffect(
+            currentPage = pagerState.currentPage,
+            readerImages = state.readerImages,
+            sizeKey = readerMaxBitmapSize to dualHalfMaxBitmapSize,
+            resolveTargets = {
+                DUAL_PRELOAD_OFFSETS.flatMap { offset ->
+                    when (val nextSpread = currentSpreads.getOrNull(pagerState.currentPage + offset)) {
+                        is DualSpread.Single -> listOfNotNull(
+                            state.readerImages.getOrNull(nextSpread.index)?.let { url ->
+                                val targetSize = if (ReaderDomain.isWideSpreadRatio(state.imageAspectRatios[nextSpread.index])) {
+                                    readerMaxBitmapSize
+                                } else {
+                                    dualHalfMaxBitmapSize
+                                }
+                                PreloadTarget(nextSpread.index, url, targetSize)
+                            },
+                        )
+                        is DualSpread.Dual -> listOfNotNull(
+                            state.readerImages.getOrNull(nextSpread.firstIndex)?.let {
+                                PreloadTarget(nextSpread.firstIndex, it, dualHalfMaxBitmapSize)
+                            },
+                            state.readerImages.getOrNull(nextSpread.secondIndex)?.let {
+                                PreloadTarget(nextSpread.secondIndex, it, dualHalfMaxBitmapSize)
+                            },
+                        )
+                        null -> emptyList()
+                    }
                 }
-            }.distinctBy { it.second }
-            for ((imageIndex, url) in targets) {
-                val result = imageLoader.execute(
-                    ImageRequest.Builder(platformContext)
-                        .data(url)
-                        .readerImageSizing(readerMaxBitmapSize)
-                        .build(),
-                )
-                if (result is SuccessResult && result.image.width > 0 && result.image.height > 0) {
-                    controller.recordImageAspectRatio(imageIndex, result.image.width, result.image.height)
-                }
-            }
-        }
+            },
+            onDimensionsLoaded = controller::recordImageAspectRatio,
+        )
 
         val currentSpreadObj = spreads.getOrNull(pagerState.currentPage)
         val currentRangeText = remember(currentSpreadObj, state.readerImages.size, isR2L) {
@@ -994,49 +1045,25 @@ private fun SharedReaderDualPagePane(
                             ) {
                                 if (isR2L) {
                                     Spacer(modifier = Modifier.weight(1f))
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxHeight(),
-                                        contentAlignment = Alignment.CenterStart,
-                                    ) {
-                                        if (url != null) {
-                                            ReaderImage(
-                                                url = url,
-                                                maxBitmapSize = readerMaxBitmapSize,
-                                                contentDescription = strings.labelPageNumber(spread.index + 1),
-                                                contentScale = ContentScale.Fit,
-                                                alignment = Alignment.CenterStart,
-                                                modifier = Modifier.fillMaxSize(),
-                                                onDimensionsLoaded = { w, h ->
-                                                    controller.recordImageAspectRatio(spread.index, w, h)
-                                                },
-                                                onRefreshEpisode = controller::refreshReaderImages,
-                                            )
-                                        }
-                                    }
+                                    DualPageSlot(
+                                        imageIndex = spread.index,
+                                        url = url,
+                                        maxBitmapSize = dualHalfMaxBitmapSize,
+                                        alignment = Alignment.CenterStart,
+                                        contentDescription = strings.labelPageNumber(spread.index + 1),
+                                        onDimensionsLoaded = controller::recordImageAspectRatio,
+                                        onRefreshEpisode = controller::refreshReaderImages,
+                                    )
                                 } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxHeight(),
-                                        contentAlignment = Alignment.CenterEnd,
-                                    ) {
-                                        if (url != null) {
-                                            ReaderImage(
-                                                url = url,
-                                                maxBitmapSize = readerMaxBitmapSize,
-                                                contentDescription = strings.labelPageNumber(spread.index + 1),
-                                                contentScale = ContentScale.Fit,
-                                                alignment = Alignment.CenterEnd,
-                                                modifier = Modifier.fillMaxSize(),
-                                                onDimensionsLoaded = { w, h ->
-                                                    controller.recordImageAspectRatio(spread.index, w, h)
-                                                },
-                                                onRefreshEpisode = controller::refreshReaderImages,
-                                            )
-                                        }
-                                    }
+                                    DualPageSlot(
+                                        imageIndex = spread.index,
+                                        url = url,
+                                        maxBitmapSize = dualHalfMaxBitmapSize,
+                                        alignment = Alignment.CenterEnd,
+                                        contentDescription = strings.labelPageNumber(spread.index + 1),
+                                        onDimensionsLoaded = controller::recordImageAspectRatio,
+                                        onRefreshEpisode = controller::refreshReaderImages,
+                                    )
                                     Spacer(modifier = Modifier.weight(1f))
                                 }
                             }
@@ -1051,49 +1078,60 @@ private fun SharedReaderDualPagePane(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight(),
-                                contentAlignment = Alignment.CenterEnd,
-                            ) {
-                                ReaderImage(
-                                    url = state.readerImages.getOrNull(leftIndex),
-                                    maxBitmapSize = readerMaxBitmapSize,
-                                    contentDescription = strings.labelPageNumber(leftIndex + 1),
-                                    contentScale = ContentScale.Fit,
-                                    alignment = Alignment.CenterEnd,
-                                    modifier = Modifier.fillMaxSize(),
-                                    onDimensionsLoaded = { w, h ->
-                                        controller.recordImageAspectRatio(leftIndex, w, h)
-                                    },
-                                    onRefreshEpisode = controller::refreshReaderImages,
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight(),
-                                contentAlignment = Alignment.CenterStart,
-                            ) {
-                                ReaderImage(
-                                    url = state.readerImages.getOrNull(rightIndex),
-                                    maxBitmapSize = readerMaxBitmapSize,
-                                    contentDescription = strings.labelPageNumber(rightIndex + 1),
-                                    contentScale = ContentScale.Fit,
-                                    alignment = Alignment.CenterStart,
-                                    modifier = Modifier.fillMaxSize(),
-                                    onDimensionsLoaded = { w, h ->
-                                        controller.recordImageAspectRatio(rightIndex, w, h)
-                                    },
-                                    onRefreshEpisode = controller::refreshReaderImages,
-                                )
-                            }
+                            DualPageSlot(
+                                imageIndex = leftIndex,
+                                url = state.readerImages.getOrNull(leftIndex),
+                                maxBitmapSize = dualHalfMaxBitmapSize,
+                                alignment = Alignment.CenterEnd,
+                                contentDescription = strings.labelPageNumber(leftIndex + 1),
+                                onDimensionsLoaded = controller::recordImageAspectRatio,
+                                onRefreshEpisode = controller::refreshReaderImages,
+                            )
+                            DualPageSlot(
+                                imageIndex = rightIndex,
+                                url = state.readerImages.getOrNull(rightIndex),
+                                maxBitmapSize = dualHalfMaxBitmapSize,
+                                alignment = Alignment.CenterStart,
+                                contentDescription = strings.labelPageNumber(rightIndex + 1),
+                                onDimensionsLoaded = controller::recordImageAspectRatio,
+                                onRefreshEpisode = controller::refreshReaderImages,
+                            )
                         }
                     }
                     null -> {}
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.DualPageSlot(
+    imageIndex: Int,
+    url: String?,
+    maxBitmapSize: CoilSize,
+    alignment: Alignment,
+    contentDescription: String,
+    onDimensionsLoaded: (index: Int, width: Int, height: Int) -> Unit,
+    onRefreshEpisode: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxHeight(),
+        contentAlignment = alignment,
+    ) {
+        if (url != null) {
+            ReaderImage(
+                url = url,
+                maxBitmapSize = maxBitmapSize,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Fit,
+                alignment = alignment,
+                modifier = Modifier.fillMaxSize(),
+                onDimensionsLoaded = { w, h -> onDimensionsLoaded(imageIndex, w, h) },
+                onRefreshEpisode = onRefreshEpisode,
+            )
         }
     }
 }
@@ -1250,7 +1288,6 @@ private fun SharedReaderBottomBar(
 @Composable
 private fun SharedReaderFooter(
     state: AppUiState,
-    config: ReaderPlatformConfig,
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onClose: () -> Unit,
@@ -1263,60 +1300,36 @@ private fun SharedReaderFooter(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 24.dp),
     ) {
-        if (config.showFooterEpisodeListButton) {
-            Text(
-                text = "${state.currentEpisode?.title.orEmpty()} (${strings.formatItemCount(state.readerImages.size)})",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 12.dp),
-            )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
+        Text(
+            text = "${state.currentEpisode?.title.orEmpty()} (${strings.formatItemCount(state.readerImages.size)})",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 12.dp),
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            OutlinedButton(
+                onClick = onPrev,
+                enabled = state.hasPrevEpisode,
+                modifier = Modifier.weight(1f),
             ) {
-                OutlinedButton(
-                    onClick = onPrev,
-                    enabled = state.hasPrevEpisode,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(strings.actionPrevEpisode)
-                }
-                Button(
-                    onClick = onClose,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(strings.actionEpisodeList)
-                }
-                OutlinedButton(
-                    onClick = onNext,
-                    enabled = state.hasNextEpisode,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(strings.actionNextEpisode)
-                }
+                Text(strings.actionPrevEpisode)
             }
-        } else {
-            Row(
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
+            Button(
+                onClick = onClose,
+                modifier = Modifier.weight(1f),
             ) {
-                if (state.hasPrevEpisode) {
-                    FilledTonalButton(onClick = onPrev) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(strings.actionPrevEpisode)
-                    }
-                }
-                Spacer(Modifier.width(16.dp))
-                if (state.hasNextEpisode) {
-                    Button(onClick = onNext) {
-                        Text(strings.actionNextEpisode)
-                        Spacer(Modifier.width(8.dp))
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
-                    }
-                }
+                Text(strings.actionEpisodeList)
+            }
+            OutlinedButton(
+                onClick = onNext,
+                enabled = state.hasNextEpisode,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(strings.actionNextEpisode)
             }
         }
     }

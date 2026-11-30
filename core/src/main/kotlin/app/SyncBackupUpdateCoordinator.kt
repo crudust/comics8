@@ -3,6 +3,7 @@ package com.comics8.core.app
 import com.comics8.core.i18n.AppStrings
 import com.comics8.core.i18n.I18n
 import com.comics8.core.model.CustomProxyConfig
+import com.comics8.core.model.NetworkSettings
 import com.comics8.core.model.PairConfirmResult
 import com.comics8.core.model.PairRequestResult
 import com.comics8.core.model.ProxyType
@@ -179,20 +180,19 @@ internal class SyncBackupUpdateCoordinator(
         repository.syncManager?.setAutoSyncEnabled(enabled)
     }
 
-    fun setProxyType(type: ProxyType) {
-        val next = state.value.networkSettings.copy(proxyType = type)
+    private fun updateNetworkSettings(next: NetworkSettings) {
         NetworkSettingsStorage.save(next) { k, v -> prefs.putString(k, v) }
         state.update { it.copy(networkSettings = next, proxyTestResult = null, proxyTestSuccess = null) }
         val serverUrl = repository.syncManager?.syncState?.value?.serverUrl ?: SyncConstants.DEFAULT_SERVER_URL
         repository.client.applyNetworkSettings(next, serverUrl)
     }
 
+    fun setProxyType(type: ProxyType) {
+        updateNetworkSettings(state.value.networkSettings.copy(proxyType = type))
+    }
+
     fun setCustomProxy(config: CustomProxyConfig) {
-        val next = state.value.networkSettings.copy(customProxy = config)
-        NetworkSettingsStorage.save(next) { k, v -> prefs.putString(k, v) }
-        state.update { it.copy(networkSettings = next, proxyTestResult = null, proxyTestSuccess = null) }
-        val serverUrl = repository.syncManager?.syncState?.value?.serverUrl ?: SyncConstants.DEFAULT_SERVER_URL
-        repository.client.applyNetworkSettings(next, serverUrl)
+        updateNetworkSettings(state.value.networkSettings.copy(customProxy = config))
     }
 
     fun testProxyConnection(strings: AppStrings) {
@@ -218,10 +218,6 @@ internal class SyncBackupUpdateCoordinator(
                 }
             }
         }
-    }
-
-    fun toggleServerProxy(enabled: Boolean) {
-        repository.syncManager?.setUseServerProxy(enabled)
     }
 
     fun requestPairingCode(onResult: (PairRequestResult) -> Unit) =

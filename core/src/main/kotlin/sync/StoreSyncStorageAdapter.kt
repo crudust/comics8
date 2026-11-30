@@ -21,7 +21,6 @@ class StoreSyncStorageAdapter(
     private val store: ComicLocalStore,
     private val prefs: KeyValuePrefs,
     private val bindingManager: SourceBindingManager = SourceBindingManager.global,
-    private val requireTitleFields: Boolean = false,
 ) : SyncStorageAdapter {
 
     override fun getPreference(key: String, defaultValue: String?): String? =
@@ -137,11 +136,10 @@ class StoreSyncStorageAdapter(
         val favorites = payload.favorites.mapNotNull { item ->
             val workId = BackupWireCodec.workId(item.sourceId, item.id, item.toonId, preferId = true)
                 ?: return@mapNotNull null
-            val title = if (requireTitleFields) requireNotNull(item.title) { "Missing favorite title" } else item.title.orEmpty()
             FavoriteRecord(
                 sourceId = workId.sourceId,
                 id = workId.toonId,
-                title = title,
+                title = item.title.orEmpty(),
                 thumbUrl = item.thumbUrl,
                 href = item.href,
                 genre = item.genre,
@@ -152,12 +150,11 @@ class StoreSyncStorageAdapter(
         val history = payload.history.mapNotNull { item ->
             val workId = BackupWireCodec.workId(item.sourceId, item.id, item.toonId, preferId = false)
                 ?: return@mapNotNull null
-            val toonTitle = if (requireTitleFields) requireNotNull(item.toonTitle) { "Missing history title" } else item.toonTitle.orEmpty()
-            val lastWrId = if (requireTitleFields) requireNotNull(item.lastWrId) { "Missing episode id" } else item.lastWrId.orEmpty()
+            val lastWrId = item.lastWrId?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             ReadHistoryRecord(
                 sourceId = workId.sourceId,
                 toonId = workId.toonId,
-                toonTitle = toonTitle,
+                toonTitle = item.toonTitle.orEmpty(),
                 toonThumbUrl = item.toonThumbUrl,
                 toonHref = item.toonHref,
                 lastWrId = lastWrId,
@@ -175,7 +172,7 @@ class StoreSyncStorageAdapter(
         val episodes = payload.readEpisodes.mapNotNull { item ->
             val workId = BackupWireCodec.workId(item.sourceId, item.id, item.toonId, preferId = false)
                 ?: return@mapNotNull null
-            val wrId = if (requireTitleFields) requireNotNull(item.wrId) { "Missing episode id" } else item.wrId.orEmpty()
+            val wrId = item.wrId?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             ReadEpisodeRecord(
                 sourceId = workId.sourceId,
                 toonId = workId.toonId,

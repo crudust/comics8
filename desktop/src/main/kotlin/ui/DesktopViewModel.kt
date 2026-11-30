@@ -22,6 +22,7 @@ import com.comics8.desktop.ExternalTargetResolver
 import com.comics8.desktop.data.DesktopSourcePrefs
 import com.comics8.desktop.data.DesktopToonRepository
 import com.comics8.desktop.data.DesktopUpdateManager
+import com.comics8.desktop.data.defaultDesktopKeyValuePrefs
 import com.comics8.desktop.ui.util.DesktopFolderPicker
 import com.comics8.desktop.ui.util.DesktopCoil
 import kotlinx.coroutines.CancellationException
@@ -34,19 +35,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.file.Files
-import java.util.prefs.Preferences
 
 class DesktopViewModel(
     val repository: DesktopToonRepository,
     jsPackStore: JsPackStore,
     networkSourceStore: NetworkSourceStore,
     private val pickLibraryFolder: () -> File? = { DesktopFolderPicker.pickDirectory() },
+    private val keyValuePrefs: KeyValuePrefs = defaultDesktopKeyValuePrefs(),
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val prefs: Preferences = Preferences.userRoot().node("com.comics8.desktop")
 
     private val platform = object : PlatformHost {
-        override val prefs: KeyValuePrefs = JavaPreferencesKeyValuePrefs(this@DesktopViewModel.prefs)
+        override val prefs: KeyValuePrefs = keyValuePrefs
         override val sourceSettings: SourceSettings = DesktopSourcePrefs
         override val localLibraryIndexFile: File =
             File(System.getProperty("user.home"), ".comics8/cache/library-index/local.json")
@@ -56,6 +56,10 @@ class DesktopViewModel(
 
         override fun clearImageMemory() {
             DesktopCoil.clearMemory()
+        }
+
+        override fun trimImageMemory() {
+            DesktopCoil.trimMemory()
         }
 
         override fun clearImageFailures() {
@@ -81,12 +85,6 @@ class DesktopViewModel(
             downloadUrl: String,
             onProgress: (Float) -> Unit,
         ): Result<Unit> = DesktopUpdateManager.downloadAndApplyUpdate(downloadUrl, onProgress)
-
-        override val autoSwitchWebtoonInReader: Boolean = true
-        override val markSeenOnFavoriteTab: Boolean = false
-        override val initialLoadWithForce: Boolean = false
-        override val collapseSearchClearsActiveSearch: Boolean = false
-        override val refreshReaderUsesAsRefresh: Boolean = false
     }
 
     val controller: SharedAppController = SharedAppController(
@@ -106,11 +104,10 @@ class DesktopViewModel(
 
     fun goBack(): Boolean = controller.goBack()
     fun goForward(): Boolean = controller.goForward()
-    fun onImportedPacksReady() = controller.onImportedPacksReady()
 
     fun startUpdate() = controller.startUpdate()
 
-    fun closeAddSourceSheet() = controller.closeAddSourceSheet()
+    fun closeAddSourceSheet() = controller.dismissAddSourceSheet()
 
     fun importJsFile(file: File) {
         scope.launch {
@@ -230,42 +227,5 @@ class DesktopViewModel(
         controller.recordImageAspectRatio(index, width, height)
     fun updateViewportSize(widthDp: Int, heightDp: Int) = controller.updateViewportSize(widthDp, heightDp)
     fun toggleFullscreen() = controller.toggleFullscreen()
-}
-
-private class JavaPreferencesKeyValuePrefs(
-    private val prefs: Preferences,
-) : KeyValuePrefs {
-    override fun contains(key: String): Boolean = try {
-        key in prefs.keys()
-    } catch (_: Exception) {
-        false
-    }
-
-    override fun getString(key: String, defaultValue: String?): String? =
-        prefs.get(key, defaultValue)
-
-    override fun putString(key: String, value: String?) {
-        if (value == null) prefs.remove(key) else prefs.put(key, value)
-    }
-
-    override fun getBoolean(key: String, defaultValue: Boolean): Boolean =
-        prefs.getBoolean(key, defaultValue)
-
-    override fun putBoolean(key: String, value: Boolean) {
-        prefs.putBoolean(key, value)
-    }
-
-    override fun getInt(key: String, defaultValue: Int): Int =
-        prefs.getInt(key, defaultValue)
-
-    override fun putInt(key: String, value: Int) {
-        prefs.putInt(key, value)
-    }
-
-    override fun getLong(key: String, defaultValue: Long): Long =
-        prefs.getLong(key, defaultValue)
-
-    override fun putLong(key: String, value: Long) {
-        prefs.putLong(key, value)
-    }
+    fun onAppBackgrounded() = controller.flushAndSyncOnBackground()
 }

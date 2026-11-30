@@ -12,6 +12,8 @@ interface ComicLocalStore {
     // --- Favorites ---
     suspend fun countFavorites(): Int
     suspend fun getAllFavorites(): List<FavoriteRecord>
+    suspend fun getFavoritesBySource(sourceId: String): List<FavoriteRecord> =
+        getAllFavorites().filter { it.sourceId.ifBlank { WorkId.DEFAULT_SOURCE } == sourceId }
     suspend fun getFavoritesByWorkIds(workIds: List<WorkId>): List<FavoriteRecord>
     suspend fun getFavoritesSince(since: Long): List<FavoriteRecord>
     suspend fun getFavorite(workId: WorkId): FavoriteRecord?
@@ -77,6 +79,9 @@ interface ComicLocalStore {
     // --- Tombstones ---
     suspend fun getTombstonesSince(since: Long): List<TombstoneRecord>
     suspend fun recordTombstone(entityType: String, entityId: String, deletedAt: Long)
+    suspend fun recordTombstones(items: List<TombstoneRecord>) {
+        items.forEach { recordTombstone(it.entityType, it.entityId, it.deletedAt) }
+    }
     suspend fun deleteTombstone(entityType: String, entityId: String)
     suspend fun deleteTombstonesOlderThan(cutoff: Long)
 }

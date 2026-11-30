@@ -27,16 +27,10 @@ private val DesktopReaderConfig = ReaderPlatformConfig(
     compactTopBar = false,
     pagerUserScrollEnabled = false,
     respectTapZonePreference = false,
-    tapEdgeFraction = 0.38f,
     indicatorAlignment = Alignment.BottomCenter,
     scrollPlaceholderMinHeight = 200.dp,
-    singlePreloadOffsets = listOf(2, 3),
-    dualPreloadOffsets = listOf(2),
-    retryReopensEpisode = true,
     showBottomBarIcons = true,
-    showFooterEpisodeListButton = false,
     showViewerOptionsSheet = false,
-    showReaderToast = true,
     applyNavigationBarsPadding = false,
 )
 

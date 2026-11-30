@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 open class BaseSyncManager(
     protected val storage: SyncStorageAdapter,
     protected val toonClient: ToonClient? = null,
-    protected val client: OkHttpClient = defaultHttpClient(),
+    protected val client: OkHttpClient = defaultHttpClient(toonClient?.httpClient),
 ) : AutoCloseable {
     protected val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var debounceJob: Job? = null
@@ -89,49 +89,40 @@ open class BaseSyncManager(
         return key
     }
 
-    fun generateNewKey(): String {
-        val newKey = SyncConstants.generateSyncKey()
+    private fun applySyncKeyChange(
+        newKey: String,
+        message: String,
+        isSuccess: Boolean? = null,
+    ) {
         storage.setPreference(SyncConstants.KEY_SYNC_KEY, newKey)
         storage.setPreference(SyncConstants.KEY_LAST_SYNCED_AT, "0")
         storage.setPreference(SyncConstants.KEY_LAST_LOCAL_SYNC_AT, "0")
         _syncState.value = _syncState.value.copy(
             syncKey = newKey,
             lastSyncedAt = 0L,
-            syncMessage = "새 동기화 키가 발급되었습니다.",
-            isSuccess = true,
+            syncMessage = message,
+            isSuccess = isSuccess ?: _syncState.value.isSuccess,
         )
         toonClient?.serverProxySyncKey = newKey
+    }
+
+    fun generateNewKey(): String {
+        val newKey = SyncConstants.generateSyncKey()
+        applySyncKeyChange(newKey, "새 동기화 키가 발급되었습니다.", isSuccess = true)
         return newKey
     }
 
     fun updateSyncKey(newKey: String) {
         val trimmed = newKey.trim()
         if (trimmed.isNotBlank()) {
-            storage.setPreference(SyncConstants.KEY_SYNC_KEY, trimmed)
-            storage.setPreference(SyncConstants.KEY_LAST_SYNCED_AT, "0")
-            storage.setPreference(SyncConstants.KEY_LAST_LOCAL_SYNC_AT, "0")
-            _syncState.value = _syncState.value.copy(
-                syncKey = trimmed,
-                lastSyncedAt = 0L,
-                syncMessage = "동기화 키가 설정되었습니다.",
-                isSuccess = true,
-            )
-            toonClient?.serverProxySyncKey = trimmed
+            applySyncKeyChange(trimmed, "동기화 키가 설정되었습니다.", isSuccess = true)
         }
     }
 
     suspend fun restoreAccount(key: String): SyncResult = exclusiveSync(SyncResult(false, "이미 동기화 진행 중입니다.")) {
         val trimmed = key.trim()
         if (trimmed.isBlank()) return@exclusiveSync SyncResult(false, "동기화 키가 올바르지 않습니다.")
-        storage.setPreference(SyncConstants.KEY_SYNC_KEY, trimmed)
-        storage.setPreference(SyncConstants.KEY_LAST_SYNCED_AT, "0")
-        storage.setPreference(SyncConstants.KEY_LAST_LOCAL_SYNC_AT, "0")
-        _syncState.value = _syncState.value.copy(
-            syncKey = trimmed,
-            lastSyncedAt = 0L,
-            syncMessage = "계정 데이터 복구 중...",
-        )
-        toonClient?.serverProxySyncKey = trimmed
+        applySyncKeyChange(trimmed, "계정 데이터 복구 중...")
         syncPullInternal(isSilent = false)
     }
 
@@ -186,7 +177,7 @@ open class BaseSyncManager(
             val req = Request.Builder()
                 .url(reqUrl)
                 .addComics8SyncHeaders(syncKey)
-                .post("{}".toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .post("{}".toRequestBody(JSON_MEDIA_TYPE))
                 .build()
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) {
@@ -225,7 +216,7 @@ open class BaseSyncManager(
         try {
             val reqBody = JSONObject().apply {
                 put("code", trimmedCode)
-            }.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+            }.toString().toRequestBody(JSON_MEDIA_TYPE)
             val req = Request.Builder()
                 .url(confirmUrl)
                 .post(reqBody)
@@ -245,11 +236,7 @@ open class BaseSyncManager(
                     }
                 }
             }
-            storage.setPreference(SyncConstants.KEY_SYNC_KEY, syncKey)
-            storage.setPreference(SyncConstants.KEY_LAST_SYNCED_AT, "0")
-            storage.setPreference(SyncConstants.KEY_LAST_LOCAL_SYNC_AT, "0")
-            _syncState.value = _syncState.value.copy(syncKey = syncKey, lastSyncedAt = 0L, syncMessage = "기기 연결 중...")
-            toonClient?.serverProxySyncKey = syncKey
+            applySyncKeyChange(syncKey, "기기 연결 중...")
             val pullRes = syncPullInternal(isSilent = false)
             PairConfirmResult(pullRes.success, syncKey = syncKey, message = if (pullRes.success) "기기 연결 및 데이터 가져오기 완료" else pullRes.message)
         } catch (e: CancellationException) {
@@ -339,7 +326,7 @@ open class BaseSyncManager(
                 put("changes", localChanges)
             }
 
-            val reqBody = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+            val reqBody = payload.toString().toRequestBody(JSON_MEDIA_TYPE)
             val req = Request.Builder()
                 .url(url)
                 .addComics8SyncHeaders(key)
@@ -464,7 +451,7 @@ open class BaseSyncManager(
         try {
             val localPushStartedAt = System.currentTimeMillis()
             val payload = storage.getFullSnapshot()
-            val reqBody = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+            val reqBody = payload.toString().toRequestBody(JSON_MEDIA_TYPE)
             val req = Request.Builder()
                 .url(url)
                 .addComics8SyncHeaders(key)
@@ -484,7 +471,7 @@ open class BaseSyncManager(
             val favCount = json.optInt("favorites", 0)
             val histCount = json.optInt("history", 0)
             val epCount = json.optInt("readEpisodes", json.optInt("episodes", 0))
-            val serverTime = System.currentTimeMillis()
+            val serverTime = json.optLong("serverTime", System.currentTimeMillis())
 
             storage.setPreference(SyncConstants.KEY_LAST_SYNCED_AT, serverTime.toString())
             storage.setPreference(SyncConstants.KEY_LAST_LOCAL_SYNC_AT, localPushStartedAt.toString())
@@ -527,22 +514,10 @@ open class BaseSyncManager(
                     })
                 }
                 if (updates.isNotEmpty()) {
-                    put("updates", org.json.JSONArray().apply {
-                        updates.take(200).forEach { update ->
-                            put(JSONObject().apply {
-                                put("sourceId", update.sourceId)
-                                put("toonId", update.toonId)
-                                put("totalEpisodes", update.totalEpisodes)
-                                put("updatedAt", update.updatedAt)
-                                put("lastPage", update.lastPage)
-                                put("pageSize", update.pageSize)
-                                put("delta", update.delta)
-                            })
-                        }
-                    })
+                    put("updates", updates.toCatalogJsonArray())
                 }
             }
-            val reqBody = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+            val reqBody = payload.toString().toRequestBody(JSON_MEDIA_TYPE)
             val req = Request.Builder()
                 .url(url)
                 .post(reqBody)
@@ -575,21 +550,9 @@ open class BaseSyncManager(
         val url = SyncConstants.catalogReportUrl(state.serverUrl)
         try {
             val payload = JSONObject().apply {
-                put("updates", org.json.JSONArray().apply {
-                    entries.take(200).forEach { entry ->
-                        put(JSONObject().apply {
-                            put("sourceId", entry.sourceId)
-                            put("toonId", entry.toonId)
-                            put("totalEpisodes", entry.totalEpisodes)
-                            put("updatedAt", entry.updatedAt)
-                            put("lastPage", entry.lastPage)
-                            put("pageSize", entry.pageSize)
-                            put("delta", entry.delta)
-                        })
-                    }
-                })
+                put("updates", entries.toCatalogJsonArray())
             }
-            val reqBody = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+            val reqBody = payload.toString().toRequestBody(JSON_MEDIA_TYPE)
             val req = Request.Builder()
                 .url(url)
                 .post(reqBody)
@@ -598,6 +561,21 @@ open class BaseSyncManager(
         } catch (_: Exception) {
         }
     }
+
+    private fun List<SyncCatalogWire>.toCatalogJsonArray(): org.json.JSONArray =
+        org.json.JSONArray().apply {
+            this@toCatalogJsonArray.take(200).forEach { entry ->
+                put(JSONObject().apply {
+                    put("sourceId", entry.sourceId)
+                    put("toonId", entry.toonId)
+                    put("totalEpisodes", entry.totalEpisodes)
+                    put("updatedAt", entry.updatedAt)
+                    put("lastPage", entry.lastPage)
+                    put("pageSize", entry.pageSize)
+                    put("delta", entry.delta)
+                })
+            }
+        }
 
     suspend fun resolveSource(wire: SourceResolveWire): SourceResolveResultWire? = withContext(Dispatchers.IO) {
         val state = _syncState.value
@@ -630,7 +608,7 @@ open class BaseSyncManager(
                     })
                 }
             }
-            val reqBody = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+            val reqBody = payload.toString().toRequestBody(JSON_MEDIA_TYPE)
             val req = Request.Builder()
                 .url(url)
                 .post(reqBody)
@@ -651,11 +629,14 @@ open class BaseSyncManager(
     }
 
     companion object {
-        fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
-            .dns(com.comics8.core.network.FallbackDns)
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .build()
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        fun defaultHttpClient(baseClient: OkHttpClient? = null): OkHttpClient =
+            (baseClient?.newBuilder() ?: OkHttpClient.Builder().dns(com.comics8.core.network.FallbackDns))
+                .cache(null)
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
+                .build()
     }
 }

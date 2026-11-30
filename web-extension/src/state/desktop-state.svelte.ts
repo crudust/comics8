@@ -56,11 +56,10 @@ import {
   DownloadStore,
   EMPTY_DOWNLOAD_PROGRESS,
   downloadedWorkKey,
-  downloadsStore,
   type DownloadProgressState,
   type DownloadedToonSummary,
 } from "../data/downloads-store.svelte";
-import { favoritesStore, type FavoriteRecord } from "../data/favorites-store.svelte";
+import { favoritesStore } from "../data/favorites-store.svelte";
 import { historyStore, type HistoryRecord } from "../data/history-store.svelte";
 import { backgroundFetch } from "../background-fetch";
 import { SourceRegistry } from "../sources/registry";
@@ -71,1369 +70,183 @@ import {
   SyncClient,
   type PullResult,
   type SyncCatalogRow,
-  type SyncHistory,
   type SyncStatus,
 } from "../sync/sync-client";
 import { buildSyncUpdates, mergeRemoteHistory } from "../sync/tasks";
-import type {
-  EpisodeItem,
-  ListingResult,
-  PageInfo,
-  SearchSuggestion,
-  ToonItem,
-} from "../sources/types";
-
-// ---------------------------------------------------------------------------------------------
-// ui state enums (mirroring `com.comics8.core.model`)
-// ---------------------------------------------------------------------------------------------
-
-/** `com.comics8.desktop.ui.Screen`, narrowed to the screens the web shell routes. */
-export type Screen =
-  | "Browse"
-  | "Series"
-  | "Reader"
-  | "History"
-  | "Downloads"
-  | "Settings"
-  | "SourceManager";
-
-/** `com.comics8.core.model.EpisodeSortOrder` (the Kotlin keys are `default`, `name_asc`, …). */
-export type EpisodeSortOrder = "DEFAULT" | "NAME_ASC" | "NAME_DESC" | "DATE_DESC" | "DATE_ASC";
-
-/** `com.comics8.core.model.ViewMode`. */
-export type ViewMode = "SCROLL" | "PAGE" | "DUAL";
-
-/** `com.comics8.core.model.ReadDirection`. */
-export type ReadDirection = "RIGHT_TO_LEFT" | "LEFT_TO_RIGHT";
-
-/** `com.comics8.core.model.SplitMode`. */
-export type SplitMode = "FIT" | "SLICE";
-
-/**
- * `com.comics8.desktop.ui.settings.SettingsCategory` — which sub-pane the settings screen shows.
- *
- * `null` is the hub (`SettingsPane` renders the five category cards); every other value routes to
- * one `*SettingsPane.kt` sub-screen. Kept as a string union so a template can compare directly.
- */
-export type SettingsCategory =
-  | "GENERAL"
-  | "READER"
-  | "SYNC_BACKUP"
-  | "NETWORK_DOWNLOAD"
-  | "ABOUT";
-
-/** `com.comics8.core.i18n.AppLanguage` — `AUTO` follows the system locale. */
-export type AppLanguage = "AUTO" | "KO" | "EN" | "JA" | "ZH_CN" | "ZH_TW";
-
-/** `com.comics8.core.model.ProxyType`. */
-export type ProxyType = "DIRECT" | "SERVER" | "CUSTOM_HTTP" | "CUSTOM_SOCKS";
-
-/** `com.comics8.core.model.CustomProxyConfig`. */
-export type CustomProxyConfig = {
-  host: string;
-  port: number;
-  username: string;
-  password: string;
-};
-
-/** `com.comics8.core.model.NetworkSettings`. */
-export type NetworkSettings = {
-  proxyType: ProxyType;
-  customProxy: CustomProxyConfig;
-};
-export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
-  "GENERAL",
-  "READER",
-  "SYNC_BACKUP",
-  "NETWORK_DOWNLOAD",
-  "ABOUT",
-];
-export const APP_LANGUAGES: readonly AppLanguage[] = [
-  "AUTO",
-  "KO",
-  "EN",
-  "JA",
-  "ZH_CN",
-  "ZH_TW",
-];
-export const PROXY_TYPES: readonly ProxyType[] = [
-  "DIRECT",
-  "SERVER",
-  "CUSTOM_HTTP",
-  "CUSTOM_SOCKS",
-];
-export const EMPTY_NETWORK_SETTINGS: NetworkSettings = {
-  proxyType: "DIRECT",
-  customProxy: { host: "", port: 1080, username: "", password: "" },
-};
-
-export const EPISODE_SORT_ORDERS: readonly EpisodeSortOrder[] = [
-  "DEFAULT",
-  "NAME_ASC",
-  "NAME_DESC",
-  "DATE_DESC",
-  "DATE_ASC",
-];
-export const VIEW_MODES: readonly ViewMode[] = ["SCROLL", "PAGE", "DUAL"];
-export const READ_DIRECTIONS: readonly ReadDirection[] = ["RIGHT_TO_LEFT", "LEFT_TO_RIGHT"];
-export const SPLIT_MODES: readonly SplitMode[] = ["FIT", "SLICE"];
-
-/** One catalog tab; `BrowseTab.Remote` when `kind === "catalog"`, `BrowseTab.Favorite` otherwise. */
-export type DesktopBrowseTab =
-  | {
-      kind: "catalog";
-      /** Stable identity: `${sourceId}:${catalogId}`. */
-      id: string;
-      sourceId: string;
-      catalogId: string;
-      label: string;
-      paginated: boolean;
-    }
-  | {
-      kind: "favorite";
-      id: string;
-      sourceId: string;
-      catalogId: "FAVORITE";
-      label: string;
-      paginated: false;
-    };
-
-/**
- * `com.comics8.core.model.EpisodeListingTotal`, reduced to what the web read model needs.
- *
- * The persisted row adds `updatedAt` (`EpisodeListingTotal` in `data/catalog-store.svelte.ts`),
- * which is storage metadata rather than a rendering input, so it does not leak into the `$state`
- * map the views diff against.
- */
-export type CatalogTotal = {
-  count: number;
-  lastPage: number;
-  pageSize: number;
-  delta: number;
-};
-
-/** Drops the storage metadata so a persisted row can be mirrored into {@link DesktopStore.catalogTotals}. */
-export function toCatalogTotal(total: EpisodeListingTotal): CatalogTotal {
-  return {
-    count: total.count,
-    lastPage: total.lastPage,
-    pageSize: total.pageSize,
-    delta: total.delta,
-  };
-}
-
-/** Every persisted row as `CatalogTotal`s, keyed by `WorkId.storageKey()`. */
-function mapCatalogTotals(
-  stored: Record<string, EpisodeListingTotal>,
-): Record<string, CatalogTotal> {
-  const out: Record<string, CatalogTotal> = {};
-  for (const [key, total] of Object.entries(stored)) {
-    if (isValidEpisodeListingTotal(total)) out[key] = toCatalogTotal(total);
-  }
-  return out;
-}
-
-/** Per-series viewer override, the web twin of the desktop `ReaderSettingRecord`. */
-export type DesktopReaderSetting = {
-  viewMode: ViewMode;
-  readDirection: ReadDirection;
-  splitMode: SplitMode;
-};
-
-/** A `ToonItem` stamped with the source that produced it (web stand-in for `ToonItem.sourceId`). */
-export type DesktopToonItem = ToonItem & {
-  sourceId?: string;
-  isFavorite?: boolean;
-  readProgress?: string | null;
-};
-
-/** An `EpisodeItem` plus the read state the desktop model carries on the same type. */
-export type DesktopEpisodeItem = EpisodeItem & {
-  mtime?: number | null;
-  isRead?: boolean;
-  readAt?: number | null;
-  /** Persisted reader page, sign-encoded exactly like `ReaderProgress.encodePage`. */
-  lastReadPage?: number;
-};
-
-// ---------------------------------------------------------------------------------------------
-// pure port of ReaderDomain episode navigation
-// ---------------------------------------------------------------------------------------------
-
-export type EpisodeNavigation =
-  | { kind: "in-current-page"; index: number }
-  | { kind: "load-page"; page: number; edge: "FIRST" | "LAST" }
-  | { kind: "none" };
-
-const NO_NAVIGATION: EpisodeNavigation = { kind: "none" };
-
-/** `EpisodeSortOrder.isAscending`. Ascending means "1화 → 최신화" inside the loaded page. */
-export function isAscendingOrder(order: EpisodeSortOrder): boolean {
-  return order === "NAME_ASC" || order === "DATE_ASC";
-}
-
-/** `ReaderDomain.nextEpisode`: the next chapter, a neighbouring episode page, or nothing. */
-export function nextEpisodeNavigation(
-  currentIndex: number,
-  itemCount: number,
-  currentPage: number,
-  sortOrder: EpisodeSortOrder = "DEFAULT",
-): EpisodeNavigation {
-  if (currentIndex < 0 || itemCount <= 0) return NO_NAVIGATION;
-  if (isAscendingOrder(sortOrder)) {
-    return currentIndex < itemCount - 1
-      ? { kind: "in-current-page", index: currentIndex + 1 }
-      : NO_NAVIGATION;
-  }
-  // Newest-first: index 0 is the newest, so "next" walks towards the older episodes.
-  if (currentIndex >= 1) return { kind: "in-current-page", index: currentIndex - 1 };
-  if (currentIndex === 0 && currentPage > 1) {
-    return { kind: "load-page", page: currentPage - 1, edge: "LAST" };
-  }
-  return NO_NAVIGATION;
-}
-
-/** `ReaderDomain.prevEpisode`: the previous chapter, a neighbouring episode page, or nothing. */
-export function prevEpisodeNavigation(
-  currentIndex: number,
-  itemCount: number,
-  currentPage: number,
-  lastPage: number,
-  sortOrder: EpisodeSortOrder = "DEFAULT",
-): EpisodeNavigation {
-  if (currentIndex < 0 || itemCount <= 0) return NO_NAVIGATION;
-  if (isAscendingOrder(sortOrder)) {
-    return currentIndex >= 1
-      ? { kind: "in-current-page", index: currentIndex - 1 }
-      : NO_NAVIGATION;
-  }
-  if (currentIndex < itemCount - 1) return { kind: "in-current-page", index: currentIndex + 1 };
-  if (currentIndex === itemCount - 1 && currentPage < lastPage) {
-    return { kind: "load-page", page: currentPage + 1, edge: "FIRST" };
-  }
-  return NO_NAVIGATION;
-}
-
-/** `ReaderDomain.clampPage`. */
-export function clampPage(page: number, lastPage: number): number {
-  const safeLast = Math.max(1, Math.trunc(lastPage));
-  return Math.min(Math.max(Math.trunc(page), 1), safeLast);
-}
-
-/** `ReaderProgress.isCompleted(persistedPage)` / `decodePage` / `startPageOnOpen`. */
-export function isCompletedPage(persistedPage: number): boolean {
-  return persistedPage < 0;
-}
-
-export function decodeReaderPage(persistedPage: number): number {
-  return persistedPage < 0
-    ? -persistedPage - 1
-    : Math.max(0, Math.trunc(persistedPage));
-}
-
-export function startPageOnOpen(persistedPage: number): number {
-  return isCompletedPage(persistedPage) ? 0 : decodeReaderPage(persistedPage);
-}
-
-// ---------------------------------------------------------------------------------------------
-// progress badges (`ProgressDisplayMode`) and episode position (`ReaderDomain.episodePosition`)
-// ---------------------------------------------------------------------------------------------
-
-/**
- * `com.comics8.core.model.ProgressDisplayMode`, narrowed to the two modes a JS pack can declare
- * (`ProgressDisplay` in `sources/types.ts`) plus the `local` / `network-` default.
- */
-export type ProgressDisplayMode = "LATEST_EPISODE" | "READ_COUNT";
-
-/** `ProgressDisplayMode.defaultFor(sourceId)`: storage sources count chapters, remote ones count up. */
-export function defaultProgressDisplayMode(sourceId: string): ProgressDisplayMode {
-  return sourceId === LOCAL_SOURCE || sourceId.startsWith("network-")
-    ? "READ_COUNT"
-    : "LATEST_EPISODE";
-}
-
-/** `EpisodeListingTotal.isValid`: an uncounted work has no denominator, so it has no badge. */
-function isCountedTotal(total: CatalogTotal | undefined): total is CatalogTotal {
-  return isValidEpisodeListingTotal(total);
-}
-
-/**
- * One `SyncCatalogRow` as a storable total, or `null` when it does not describe a counted listing.
- *
- * The server only emits rows that carry a listing shape (`emit_catalog`), but a row from an older
- * client can still arrive without one; `EpisodeListingTotal.isValid` then rejects it instead of the
- * badge adopting a number that was never counted end to end.
- */
-function catalogTotalFromRow(row: SyncCatalogRow): EpisodeListingTotal | null {
-  const count = Math.trunc(Number(row.totalEpisodes ?? 0));
-  if (!Number.isFinite(count) || count <= 0) return null;
-  // The server always emits the whole shape (`emit_catalog`); the fallbacks only cover a row from
-  // an older client. A row whose shape is present but impossible (`0` pages) stays invalid and is
-  // dropped, exactly like `SyncCatalogWire.total()` + `fromStored`.
-  const total: EpisodeListingTotal = {
-    count,
-    lastPage: Math.trunc(Number(row.lastPage ?? 1)),
-    pageSize: Math.trunc(Number(row.pageSize ?? 100)),
-    delta: Math.trunc(Number(row.delta ?? 0)) || 0,
-    updatedAt:
-      typeof row.updatedAt === "number" && Number.isFinite(row.updatedAt)
-        ? Math.trunc(row.updatedAt)
-        : undefined,
-  };
-  return isValidEpisodeListingTotal(total) ? total : null;
-}
-
-/**
- * `ProgressDisplayMode.format(lastReadOrder, total, readCount)`.
- *
- * `null` means "render nothing": `EpisodeListingTotal.kt` is explicit that a number derived from
- * `lastPage * pageSize` is a guess, so an uncounted work shows no badge instead of a wrong one.
- */
-export function formatProgressBadge(
-  mode: ProgressDisplayMode,
-  lastReadOrder: number,
-  total: CatalogTotal | undefined,
-  readCount: number,
-): string | null {
-  if (!isCountedTotal(total)) return null;
-  if (mode === "READ_COUNT") {
-    return readCount > 0 ? `${readCount}/${total.count}` : `${total.count}화`;
-  }
-  return lastReadOrder > 0 ? `${lastReadOrder}/${total.count}` : `${total.count}화`;
-}
-
-/**
- * `EpisodeListingTotal.needsRefresh(lastReadOrder)`.
- *
- * Whether a stored count should be refreshed from the tail page on the browse screen:
- * when the reader has not caught up (`lastReadOrder < count`), or no progress exists yet (`0`).
- */
-export function needsEpisodeTotalRefresh(
-  total: CatalogTotal,
-  lastReadOrder: number,
-): boolean {
-  return isCountedTotal(total) && lastReadOrder < total.count;
-}
-
-/**
- * `RepositoryTransforms.historyProgress(existingTotal, existingReadOrder, counted)`.
- *
- * Returns the updated `(lastReadOrder, totalEpisodes)` pair when a counted total changes the
- * history row, or `null` when nothing needs to be written.
- */
-export function historyProgress(
-  existingTotal: number,
-  existingReadOrder: number,
-  counted: CatalogTotal | EpisodeListingTotal,
-): { lastReadOrder: number; totalEpisodes: number } | null {
-  if (!isCountedTotal(counted)) return null;
-  const clampedOrder =
-    existingReadOrder > counted.count ? counted.count : existingReadOrder;
-  if (existingTotal === counted.count && clampedOrder === existingReadOrder) {
-    return null;
-  }
-  return { lastReadOrder: clampedOrder, totalEpisodes: counted.count };
-}
-
-/**
- * `RepositoryTransforms.needsEpisodeSync(knownTotal, lastReadOrder, thumbUrl, isFavorite)`.
- *
- * Decides whether a browse/search/favorite card needs a background episode metadata fetch:
- * 1. The work has never been counted (`!isCountedTotal(knownTotal)`), or
- * 2. The work is a favorite (`isFavorite`), or
- * 3. The reader has not caught up with the stored count (`needsRefresh(lastReadOrder)`), or
- * 4. The card is missing a cover thumbnail (`thumbUrl` is blank).
- */
-export function needsEpisodeSync(
-  knownTotal: CatalogTotal | undefined,
-  lastReadOrder: number,
-  thumbUrl: string | null | undefined,
-  isFavorite = false,
-): boolean {
-  const uncounted = !isCountedTotal(knownTotal);
-  const unreadRemains =
-    isCountedTotal(knownTotal) && needsEpisodeTotalRefresh(knownTotal, lastReadOrder);
-  const missingThumb = (thumbUrl ?? "").trim() === "";
-  return uncounted || isFavorite || unreadRemains || missingThumb;
-}
-
-/** `DesktopToonRepository.hostOfOrigin(origin)`: lowercase host without `www.`. */
-function hostOfOrigin(origin: string | null | undefined): string {
-  const raw = (origin ?? "").trim();
-  if (!raw) return "";
-  try {
-    return new URL(raw).hostname.replace(/^www\./i, "").toLowerCase();
-  } catch {
-    return "";
-  }
-}
-
-// ---------------------------------------------------------------------------------------------
-// listing totals (`core/src/main/kotlin/model/RepositoryTransforms.kt`)
-// ---------------------------------------------------------------------------------------------
-
-/** One loaded episode page, in the shape `RepositoryTransforms` consumes. */
-export type EpisodePageShape = {
-  items: readonly unknown[];
-  currentPage: number;
-  lastPage: number;
-};
-
-/**
- * A page the caller already fetched (`DesktopToonRepository.fetchEpisodeMetadata`'s `knownPage`).
- *
- * `reported` carries the total the plugin stated on that page, so a source that knows its own
- * episode count never has to be swept.
- */
-export type KnownEpisodePage = EpisodePageShape & {
-  items: readonly EpisodeItem[];
-  reported?: number | null;
-};
-
-/** `RepositoryTransforms.EpisodeMetadata` — the counted total plus a thumbnail the listing supplied. */
-export type EpisodeMetadata = {
-  /** `null` until the listing has been counted end to end. */
-  total: EpisodeListingTotal | null;
-  thumbUrl: string | null;
-};
-
-/** First non-blank episode thumbnail of a page (the desktop's `items.firstOrNull()?.thumbUrl`). */
-function firstThumb(items: readonly EpisodeItem[]): string | null {
-  for (const item of items) {
-    const thumb = (item.thumbUrl ?? "").trim();
-    if (thumb !== "") return thumb;
-  }
-  return null;
-}
-
-/**
- * `RepositoryTransforms.totalFromPage`.
- *
- * Recomputes the total from a freshly loaded tail page using the correction learned by
- * {@link countEpisodeListing}. When the listing has only one page, the page itself is the entire
- * listing and produces a verified total directly, without a prior stored shape.
- *
- * Returns `null` when the page is not the listing's tail, or when its shape no longer matches the
- * count: both mean the correction describes a different listing and it has to be recounted.
- */
-export function totalFromPage(
-  page: EpisodePageShape,
-  pageSize: number,
-  known: EpisodeListingTotal | null | undefined,
-): EpisodeListingTotal | null {
-  const lastPage = Math.max(1, Math.trunc(page.lastPage));
-  const safePageSize = Math.max(1, Math.trunc(pageSize));
-  if (clampPage(page.currentPage, lastPage) !== lastPage) return null;
-  const items = page.items.length;
-  if (items === 0) return null;
-  if (lastPage === 1) {
-    const single: EpisodeListingTotal = {
-      count: items,
-      lastPage: 1,
-      pageSize: safePageSize,
-      delta: 0,
-    };
-    return isCountedTotal(single) ? single : null;
-  }
-  if (!isCountedTotal(known ?? undefined) || !describesListingShape(known, lastPage, safePageSize)) {
-    return null;
-  }
-  const total: EpisodeListingTotal = {
-    count: Math.max(
-      0,
-      (lastPage - 1) * safePageSize + items + Math.trunc((known as EpisodeListingTotal).delta),
-    ),
-    lastPage,
-    pageSize: safePageSize,
-    delta: Math.trunc((known as EpisodeListingTotal).delta),
-  };
-  return isCountedTotal(total) ? total : null;
-}
-
-/**
- * `RepositoryTransforms.countEpisodeListing`.
- *
- * Counts every page of an episode listing. This is the only way a total is ever produced from
- * scratch.
- *
- * Returns `null` when any page cannot be read (or a middle page is unexpectedly empty): a partial
- * sweep must never be turned into a total, because the missing pages are exactly the ones that
- * would be guessed.
- */
-export async function countEpisodeListing(
-  pageSize: number,
-  loadPage: (page: number) => Promise<EpisodePageShape> | EpisodePageShape,
-): Promise<EpisodeListingTotal | null> {
-  const safePageSize = Math.max(1, Math.trunc(pageSize));
-  const first = await loadPage(1);
-  const lastPage = Math.max(1, Math.trunc(first.lastPage));
-  if (first.items.length === 0) return null;
-
-  let counted = first.items.length;
-  let tailItems = lastPage === 1 ? first.items.length : 0;
-  for (let page = 2; page <= lastPage; page += 1) {
-    let loaded: EpisodePageShape;
-    try {
-      loaded = await loadPage(page);
-    } catch {
-      return null;
-    }
-    if (loaded.items.length === 0) return null;
-    counted += loaded.items.length;
-    if (page === lastPage) tailItems = loaded.items.length;
-  }
-  // `naive` assumes every page but the tail is full; anything shorter (short middle pages) lands
-  // in `delta`, while the tail stays a live value so added/removed newest episodes still move the
-  // total even when the page count does not change.
-  const naive = (lastPage - 1) * safePageSize + tailItems;
-  return {
-    count: counted,
-    lastPage,
-    pageSize: safePageSize,
-    delta: counted - naive,
-  };
-}
-
-/** What {@link episodePosition} can say about one chapter; both halves may be unknown. */
-export type EpisodePosition = {  /** 1-based position counted from the oldest chapter, or `null` when it cannot be trusted. */
-  readOrder: number | null;
-  /** Index of the next (newer) chapter inside the loaded page, or `null` at the newest edge. */
-  nextEpisodeIndex: number | null;
-};
-
-/**
- * `ReaderDomain.episodePosition`.
- *
- * Only a counted total may bound the order: clamping against a guess truncates how far the user
- * actually read, so an uncounted work on a partially loaded page simply has no order.
- */
-export function episodePosition(
-  episodeIds: readonly string[],
-  currentEpisodeId: string,
-  currentPage: number,
-  lastPage: number,
-  knownTotal: CatalogTotal | undefined,
-  pageSize = 100,
-): EpisodePosition {
-  const safeLastPage = Math.max(1, Math.trunc(lastPage));
-  const safeCurrentPage = clampPage(currentPage, safeLastPage);
-  const itemCount = episodeIds.length;
-  const currentIndex = episodeIds.indexOf(currentEpisodeId);
-  const safePageSize = Math.max(1, Math.trunc(pageSize));
-  const total = isCountedTotal(knownTotal) ? knownTotal : null;
-
-  const readOrder =
-    currentIndex >= 0 && itemCount > 0
-      ? safeCurrentPage === safeLastPage
-        ? Math.max(1, itemCount - currentIndex)
-        : total !== null
-          ? Math.min(
-              Math.max(1, total.count - ((safeCurrentPage - 1) * safePageSize + currentIndex)),
-              total.count,
-            )
-          : null
-      : null;
-
-  return {
-    readOrder,
-    nextEpisodeIndex:
-      currentIndex >= 1 && currentIndex < itemCount ? currentIndex - 1 : null,
-  };
-}
-
-// ---------------------------------------------------------------------------------------------
-// pure port of EpisodeSortOrder.sortedWithOrder / NaturalSort / UpdateDates.parseScore
-// ---------------------------------------------------------------------------------------------
-
-function isDigit(value: string): boolean {
-  return value >= "0" && value <= "9";
-}
-
-/**
- * `core/src/main/kotlin/source/local/NaturalSort.kt`: digit runs compare numerically (`1` == `01`,
- * shorter raw run first), everything else compares case-insensitively, original string last.
- */
-export function naturalCompare(a: string | null | undefined, b: string | null | undefined): number {
-  const left = a ?? "";
-  const right = b ?? "";
-  if (left === right) return 0;
-
-  let ia = 0;
-  let ib = 0;
-  const lenA = left.length;
-  const lenB = right.length;
-
-  while (ia < lenA && ib < lenB) {
-    const digitA = isDigit(left[ia] as string);
-    const startA = ia;
-    while (ia < lenA && isDigit(left[ia] as string) === digitA) ia += 1;
-    const endA = ia;
-
-    const digitB = isDigit(right[ib] as string);
-    const startB = ib;
-    while (ib < lenB && isDigit(right[ib] as string) === digitB) ib += 1;
-    const endB = ib;
-
-    if (digitA && digitB) {
-      let nonZeroA = startA;
-      while (nonZeroA < endA && left[nonZeroA] === "0") nonZeroA += 1;
-      let nonZeroB = startB;
-      while (nonZeroB < endB && right[nonZeroB] === "0") nonZeroB += 1;
-
-      const numLenA = endA - nonZeroA;
-      const numLenB = endB - nonZeroB;
-      if (numLenA !== numLenB) return numLenA - numLenB;
-
-      for (let k = 0; k < numLenA; k += 1) {
-        const ca = left[nonZeroA + k] as string;
-        const cb = right[nonZeroB + k] as string;
-        if (ca !== cb) return ca.charCodeAt(0) - cb.charCodeAt(0);
-      }
-
-      const rawLenA = endA - startA;
-      const rawLenB = endB - startB;
-      if (rawLenA !== rawLenB) return rawLenA - rawLenB;
-    } else {
-      const tokenLenA = endA - startA;
-      const tokenLenB = endB - startB;
-      const shared = Math.min(tokenLenA, tokenLenB);
-      for (let k = 0; k < shared; k += 1) {
-        const ca = left[startA + k] as string;
-        const cb = right[startB + k] as string;
-        if (ca === cb) continue;
-        const upperA = ca.toUpperCase();
-        const upperB = cb.toUpperCase();
-        if (upperA !== upperB) return upperA < upperB ? -1 : 1;
-        const lowerA = ca.toLowerCase();
-        const lowerB = cb.toLowerCase();
-        if (lowerA !== lowerB) return lowerA < lowerB ? -1 : 1;
-      }
-      if (tokenLenA !== tokenLenB) return tokenLenA - tokenLenB;
-    }
-  }
-
-  const remainingA = countRemainingTokens(left, ia);
-  const remainingB = countRemainingTokens(right, ib);
-  if (remainingA !== remainingB) return remainingA - remainingB;
-
-  return left < right ? -1 : left > right ? 1 : 0;
-}
-
-function countRemainingTokens(value: string, from: number): number {
-  if (from >= value.length) return 0;
-  let count = 0;
-  let i = from;
-  while (i < value.length) {
-    const digit = isDigit(value[i] as string);
-    count += 1;
-    while (i < value.length && isDigit(value[i] as string) === digit) i += 1;
-  }
-  return count;
-}
-
-/**
- * `UpdateDates.parseScore`: listings expose `MM.DD`, episode pages `YY.MM.DD`, so a plain string
- * comparison is wrong. Two-part dates get the year inferred from `today`.
- */
-export function parseUpdateScore(
-  value: string | null | undefined,
-  today: Date = new Date(),
-): number {
-  if (typeof value !== "string") return 0;
-  const trimmed = value.trim();
-  if (trimmed === "") return 0;
-  const parts = trimmed.split(".");
-  const toInt = (raw: string | undefined): number => {
-    const number = Number.parseInt(raw ?? "", 10);
-    return Number.isFinite(number) ? number : Number.NaN;
-  };
-  if (parts.length === 3) {
-    const yy = toInt(parts[0]);
-    const mm = toInt(parts[1]);
-    const dd = toInt(parts[2]);
-    if (!Number.isFinite(yy) || !Number.isFinite(mm) || !Number.isFinite(dd)) return 0;
-    return yy * 10000 + mm * 100 + dd;
-  }
-  if (parts.length === 2) {
-    const mm = toInt(parts[0]);
-    const dd = toInt(parts[1]);
-    if (!Number.isFinite(mm) || !Number.isFinite(dd)) return 0;
-    const thisYear = today.getFullYear();
-    const candidate = new Date(thisYear, mm - 1, dd);
-    const valid =
-      Number.isFinite(candidate.getTime()) &&
-      candidate.getMonth() === mm - 1 &&
-      candidate.getDate() === dd;
-    if (!valid) return (thisYear % 100) * 10000 + mm * 100 + dd;
-    const tomorrow = new Date(today.getTime());
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    const year = candidate.getTime() > tomorrow.getTime() ? thisYear - 1 : thisYear;
-    return (year % 100) * 10000 + mm * 100 + dd;
-  }
-  return 0;
-}
-
-function episodeDateScore(episode: DesktopEpisodeItem, today: Date): number {
-  if (typeof episode.mtime === "number" && Number.isFinite(episode.mtime)) return episode.mtime;
-  return parseUpdateScore(episode.date ?? null, today);
-}
-
-/** `List<EpisodeItem>.sortedWithOrder(order)`. */
-export function sortEpisodes(
-  list: readonly DesktopEpisodeItem[],
-  order: EpisodeSortOrder,
-  today: Date = new Date(),
-): DesktopEpisodeItem[] {
-  const copy = [...list];
-  switch (order) {
-    case "DEFAULT":
-      return copy;
-    case "NAME_ASC":
-      return copy.sort((a, b) => naturalCompare(a.title, b.title));
-    case "NAME_DESC":
-      return copy.sort((a, b) => naturalCompare(b.title, a.title));
-    case "DATE_DESC":
-      return copy.sort((a, b) => {
-        const diff = episodeDateScore(b, today) - episodeDateScore(a, today);
-        return diff !== 0 ? diff : naturalCompare(b.title, a.title);
-      });
-    case "DATE_ASC":
-      return copy.sort((a, b) => {
-        const scoreA = episodeDateScore(a, today);
-        const scoreB = episodeDateScore(b, today);
-        // Kotlin uses `Long.MAX_VALUE` when a date is unknown, so undated chapters sort last.
-        const keyA = scoreA > 0 ? scoreA : Number.MAX_SAFE_INTEGER;
-        const keyB = scoreB > 0 ? scoreB : Number.MAX_SAFE_INTEGER;
-        const diff = keyA - keyB;
-        return diff !== 0 ? diff : naturalCompare(a.title, b.title);
-      });
-  }
-}
-
-// ---------------------------------------------------------------------------------------------
-// browse tabs (BrowseTab.forSource / afterSourceChange)
-// ---------------------------------------------------------------------------------------------
-
-export const FAVORITE_CATALOG_ID = "FAVORITE";
-
-/** Stable `BrowseTab` identity; also the catalog cache key. */
-export function browseTabId(sourceId: string, catalogId: string): string {
-  return `${sourceId}:${catalogId}`;
-}
-
-/** `BrowseTab.forSource`: the favorite tab sits right after `LATEST` when the source has one. */
-export function browseTabsForSource(source: {
-  id: string;
-  catalogs: readonly { id: string; label: string; paginated: boolean }[];
-}): DesktopBrowseTab[] {
-  const remotes: DesktopBrowseTab[] = (source.catalogs ?? []).map((catalog) => ({
-    kind: "catalog",
-    id: browseTabId(source.id, catalog.id),
-    sourceId: source.id,
-    catalogId: catalog.id,
-    label: catalog.label,
-    paginated: catalog.paginated,
-  }));
-  const favorite: DesktopBrowseTab = {
-    kind: "favorite",
-    id: browseTabId(source.id, FAVORITE_CATALOG_ID),
-    sourceId: source.id,
-    catalogId: FAVORITE_CATALOG_ID,
-    label: "즐겨찾기",
-    paginated: false,
-  };
-  const latestAt = remotes.findIndex(
-    (tab) => tab.kind === "catalog" && tab.catalogId.toLowerCase() === "latest",
-  );
-  return latestAt >= 0
-    ? [...remotes.slice(0, latestAt + 1), favorite, ...remotes.slice(latestAt + 1)]
-    : [...remotes, favorite];
-}
-
-/** `BrowseTab.afterSourceChange`: keep the user's catalog when the new source offers it. */
-export function afterSourceChange(
-  current: DesktopBrowseTab | null,
-  nextTabs: readonly DesktopBrowseTab[],
-): DesktopBrowseTab | null {
-  if (nextTabs.length === 0) return null;
-  if (!current) return nextTabs[0] ?? null;
-  if (current.kind === "favorite") {
-    return nextTabs.find((tab) => tab.kind === "favorite") ?? nextTabs[0] ?? null;
-  }
-  return (
-    nextTabs.find(
-      (tab) => tab.kind === "catalog" && tab.catalogId === current.catalogId,
-    ) ??
-    nextTabs[0] ??
-    null
-  );
-}
-
-// ---------------------------------------------------------------------------------------------
-// helpers
-// ---------------------------------------------------------------------------------------------
-
-export interface ReleaseHistoryItem {
-  versionName: string;
-  versionCode: number;
-  date: string;
-  platform: string;
-  releaseNotes: string;
-}
-
-export interface DesktopUpdateState {
-  isChecking: boolean;
-  hasUpdate: boolean;
-  currentVersion: string;
-  latestVersion: string;
-  downloadUrl: string;
-  releaseNotes: string;
-  error: string | null;
-  history: ReleaseHistoryItem[];
-}
-
-/**
- * Version comparison matching `core/src/main/kotlin/sync/AppUpdateChecker.kt#isNewerVersion`.
- */
-export function isNewerVersion(
-  remoteVersion: string,
-  remoteCode: number,
-  currentVersion: string,
-  currentCode: number,
-): boolean {
-  if (remoteCode > 0 && currentCode > 0) {
-    return remoteCode > currentCode;
-  }
-  const clean = (v: string) =>
-    v
-      .replace(/^v/, "")
-      .split(".")
-      .map((n) => parseInt(n, 10) || 0);
-  const remoteParts = clean(remoteVersion);
-  const currentParts = clean(currentVersion);
-  const maxLen = Math.max(remoteParts.length, currentParts.length);
-  for (let i = 0; i < maxLen; i++) {
-    const r = remoteParts[i] ?? 0;
-    const c = currentParts[i] ?? 0;
-    if (r > c) return true;
-    if (r < c) return false;
-  }
-  return false;
-}
-
-/** Precedence of the numbers {@link DesktopStore.totalEpisodesOf} may return. */
-const EPISODE_TOTAL_RANK = { estimate: 0, counted: 1, reported: 2 } as const;
-type EpisodeTotalRank = (typeof EPISODE_TOTAL_RANK)[keyof typeof EPISODE_TOTAL_RANK];
-
-/** Fallback page size of the estimate, for a page the plugin answered with no items at all. */
-const ESTIMATE_PAGE_SIZE = 20;
-
-/**
- * First positive total among the candidates, or `0` when none is known.
- *
- * Callers pass the candidates in authority order — authoritative total, counted sweep, loaded page
- * length — so the header of `views/SeriesPane.svelte` and the subtitle of `ui/TopBar.svelte` can
- * never disagree about the same work.
- */
-export function resolveEpisodeTotal(...candidates: (number | null | undefined)[]): number {
-  for (const candidate of candidates) {
-    if (typeof candidate !== "number" || !Number.isFinite(candidate)) continue;
-    const value = Math.trunc(candidate);
-    if (value > 0) return value;
-  }
-  return 0;
-}
-
-/** `WorkId.storageKey()` — the key for `readCounts` / `catalogTotals`. */
-export function workKey(sourceId: string, toonId: string): string {
-  return `${sourceId}:${toonId}`;
-}
-
-/**
- * `com.comics8.core.source.SourceType`, narrowed to what the web shell can actually meet.
- *
- * `SourceSummary` carries no type, so the classification is the one `SourceTitleDropdown.svelte`
- * already uses: `local` is the local library, `network-…` is a network library and everything else
- * is a JS plugin (`WorkId.LOCAL_SOURCE` / `NetworkLibrarySource.idPrefix`).
- */
-export type SourceKind = "LOCAL" | "WEBDAV" | "JS";
-
-/** `ComicSource.resolveSourceType()`. */
-export function resolveSourceKind(sourceId: string): SourceKind {
-  if (sourceId === LOCAL_SOURCE) return "LOCAL";
-  if (sourceId.startsWith("network-")) {
-    return "WEBDAV";
-  }
-  return "JS";
-}
-
-/** `SourceType.isStorage` — the two storage sections of `SourceManagerPane` (`local`/WebDAV). */
-export function isStorageSource(sourceId: string): boolean {
-  const kind = resolveSourceKind(sourceId);
-  return kind === "LOCAL" || kind === "WEBDAV";
-}
-
-/** `ComicSource.displayTitle(strings)` for the local library (`strings.labelSourceLocal`). */
-export function sourceDisplayTitle(source: { id: string; displayName: string }): string {
-  return source.id === LOCAL_SOURCE && source.displayName.trim() === ""
-    ? "로컬 저장소"
-    : source.displayName;
-}
-
-/** `SourceType.displayLabel(strings)` — the subtitle of an online / JS source row. */
-export function sourceKindLabel(kind: SourceKind): string {
-  switch (kind) {
-    case "LOCAL":
-      return "로컬 저장소";
-    case "WEBDAV":
-      return "WebDAV 클라우드";
-    default:
-      return "JS 확장 스크립트";
-  }
-}
-
-// ---------------------------------------------------------------------------------------------
-// settings labels (`com.comics8.core.i18n.I18nExtensions.kt` + `AppLanguage.kt`)
-// ---------------------------------------------------------------------------------------------
-
-/** `SettingsPane`'s `titleText` — the hub title (`strings.navSettings`) or the category title. */
-export function settingsTitleFor(category: SettingsCategory | null): string {
-  switch (category) {
-    case "GENERAL":
-      return "일반";
-    case "READER":
-      return "뷰어 기본 설정";
-    case "SYNC_BACKUP":
-      return "동기화 및 백업";
-    case "NETWORK_DOWNLOAD":
-      return "네트워크 설정";
-    case "ABOUT":
-      return "앱 정보 및 기타";
-    default:
-      return "설정";
-  }
-}
-
-/** `AppLanguage.nativeName`, with `strings.langAuto` standing in for `AUTO`. */
-export function appLanguageLabel(language: AppLanguage): string {
-  switch (language) {
-    case "AUTO":
-      return "자동 (Auto)";
-    case "KO":
-      return "한국어";
-    case "EN":
-      return "English";
-    case "JA":
-      return "日本語";
-    case "ZH_CN":
-      return "简体中文";
-    case "ZH_TW":
-      return "繁體中文";
-  }
-}
-
-/**
- * `AppLanguage.resolve(selected, systemLocaleTag)` — `AUTO` follows the platform locale.
- *
- * The Kotlin fallback for an unknown tag is `KO`, which is kept here so both clients agree.
- */
-export function resolveAppLanguage(
-  selected: AppLanguage,
-  systemLocaleTag: string = defaultLocaleTag(),
-): AppLanguage {
-  if (selected !== "AUTO") return selected;
-  const tag = systemLocaleTag.toLowerCase();
-  if (tag.startsWith("ko")) return "KO";
-  if (tag.startsWith("ja")) return "JA";
-  if (tag.startsWith("zh")) {
-    return tag.includes("tw") || tag.includes("hk") || tag.includes("mo") || tag.includes("hant")
-      ? "ZH_TW"
-      : "ZH_CN";
-  }
-  if (tag.startsWith("en")) return "EN";
-  return "KO";
-}
-
-function defaultLocaleTag(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().locale ?? "ko";
-  } catch {
-    return "ko";
-  }
-}
-
-/** `ViewMode.displayLabel(strings)`. */
-export function viewModeLabel(mode: ViewMode): string {
-  switch (mode) {
-    case "SCROLL":
-      return "세로 스크롤";
-    case "PAGE":
-      return "단면 보기";
-    default:
-      return "양면 분할";
-  }
-}
-
-/** `ViewMode.displayShortLabel(strings)` — the top bar chip / hub summary. */
-export function viewModeShortLabel(mode: ViewMode): string {
-  switch (mode) {
-    case "SCROLL":
-      return "스크롤";
-    case "PAGE":
-      return "단면";
-    default:
-      return "양면";
-  }
-}
-
-/** `ViewMode.displayDescription(strings)`. */
-export function viewModeDescription(mode: ViewMode): string {
-  switch (mode) {
-    case "SCROLL":
-      return "세로로 연속 스크롤하며 읽기";
-    case "PAGE":
-      return "화면에 한 장씩 넘겨보기";
-    default:
-      return "화면에 두 장을 좌우로 펼쳐보기";
-  }
-}
-
-/** `ReadDirection.displayLabel(strings)`. */
-export function readDirectionLabel(direction: ReadDirection): string {
-  return direction === "RIGHT_TO_LEFT"
-    ? "오른쪽 → 왼쪽 (만화)"
-    : "왼쪽 → 오른쪽 (일반)";
-}
-
-/** `ReadDirection.displayShortLabel(strings)`. */
-export function readDirectionShortLabel(direction: ReadDirection): string {
-  return direction === "RIGHT_TO_LEFT" ? "우→좌" : "좌→우";
-}
-
-/** `ReadDirection.displayDescription(strings)`. */
-export function readDirectionDescription(direction: ReadDirection): string {
-  return direction === "RIGHT_TO_LEFT"
-    ? "우측에서 좌측으로 넘김 (일본 만화 등)"
-    : "좌측에서 우측으로 넘김 (웹툰/일반 서적)";
-}
-
-/** `ReaderSettingsPane`'s split-mode copy (the Kotlin pane hard-codes these two pairs). */
-export function splitModeLabel(mode: SplitMode): string {
-  return mode === "FIT" ? "화면 맞춤 (Fit)" : "2장 분할 (Slice)";
-}
-
-export function splitModeDescription(mode: SplitMode): string {
-  return mode === "FIT"
-    ? "와이드 2페이지 펼침 이미지를 화면 비율에 맞춰 한 번에 표시합니다."
-    : "와이드 2페이지 펼침 이미지를 좌/우 페이지로 분할하여 순서대로 표시합니다.";
-}
-
-/** Desktop's default source for local/library entries. */
-const LOCAL_SOURCE = "local";
-/** Debounce before a page turn is written to the history store (`pageSaveJob` delay). */
-const PAGE_SAVE_DEBOUNCE_MS = 400;
-/** `JsPackStore.MAX_SCRIPT_BYTES` — an oversized plugin file is rejected before it is read. */
-const MAX_SOURCE_SCRIPT_BYTES = 2 * 1024 * 1024;
-/** `chrome.storage.local` key holding desktop-side preferences (active source, sort, viewer). */
-export const DESKTOP_PREFS_KEY = "comics8.desktop.prefs";
-/** `chrome.storage.local` key holding `SourceBindingManager` local-to-canonical source id bindings. */
-export const SOURCE_BINDINGS_KEY = "comics8.sources.bindings";
-/** Maximum concurrent background episode metadata sweeps (`syncSemaphore = Semaphore(3)`). */
-const EPISODE_SYNC_CONCURRENCY = 3;
-
-type DesktopPrefs = {
-  activeSourceId: string | null;
-  /** `ApplicationPrefs`'s stored `app_language` code (`AppLanguage.code`, `""` = AUTO). */
-  appLanguage: AppLanguage;
-  episodeSortOrders: Record<string, EpisodeSortOrder>;
-  readerSettings: Record<string, DesktopReaderSetting>;
-  /** `NetworkSettingsStorage`-equivalent proxy configuration. */
-  networkSettings: NetworkSettings;
-  /** `SourcePrefs.setInstalledIds` order: `local` first, then storage, then online sources. */
-  sourceOrder: string;
-  /** `SourcePrefs.setEnabled` — an id missing here is a source the user switched off. */
-  enabledSourceIds: string;
-};
-
-function emptyPrefs(): DesktopPrefs {
-  return {
-    activeSourceId: null,
-    appLanguage: "AUTO",
-    episodeSortOrders: {},
-    readerSettings: {},
-    networkSettings: { proxyType: "DIRECT", customProxy: { ...EMPTY_NETWORK_SETTINGS.customProxy } },
-    sourceOrder: "",
-    enabledSourceIds: "",
-  };
-}
-
-/** `SourcePrefs.parseIdList`: a comma separated preference string with blanks dropped. */
-function parseIdList(value: unknown): string[] {
-  if (typeof value !== "string") return [];
-  return value
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter((entry) => entry !== "");
-}
-
-/** `SourcePrefs.formatIdList`: the same list back as the stored preference string. */
-function formatIdList(ids: readonly string[]): string {
-  return ids.filter((id) => id.trim() !== "").join(",");
-}
-
-function isOneOf<T extends string>(value: unknown, allowed: readonly T[]): value is T {
-  return typeof value === "string" && (allowed as readonly string[]).includes(value);
-}
-
-function parsePrefs(value: unknown): DesktopPrefs {
-  const prefs = emptyPrefs();
-  if (typeof value !== "object" || value === null) return prefs;
-  const record = value as Partial<DesktopPrefs>;
-  if (typeof record.activeSourceId === "string" && record.activeSourceId.trim() !== "") {
-    prefs.activeSourceId = record.activeSourceId;
-  }
-  const orders = record.episodeSortOrders;
-  if (typeof orders === "object" && orders !== null) {
-    for (const [sourceId, order] of Object.entries(orders)) {
-      if (isOneOf(order, EPISODE_SORT_ORDERS)) prefs.episodeSortOrders[sourceId] = order;
-    }
-  }
-  if (isOneOf(record.appLanguage, APP_LANGUAGES)) prefs.appLanguage = record.appLanguage;
-  const network = record.networkSettings;
-  if (typeof network === "object" && network !== null) {
-    const candidate = network as Partial<NetworkSettings>;
-    const proxy = candidate.customProxy;
-    prefs.networkSettings = {
-      proxyType: isOneOf(candidate.proxyType, PROXY_TYPES) ? candidate.proxyType : "DIRECT",
-      customProxy: {
-        host: typeof proxy?.host === "string" ? proxy.host : "",
-        port:
-          typeof proxy?.port === "number" && proxy.port >= 1 && proxy.port <= 65535
-            ? Math.trunc(proxy.port)
-            : 1080,
-        username: typeof proxy?.username === "string" ? proxy.username : "",
-        password: typeof proxy?.password === "string" ? proxy.password : "",
-      },
-    };
-  }
-  const settings = record.readerSettings;
-  if (typeof settings === "object" && settings !== null) {
-    for (const [key, setting] of Object.entries(settings)) {
-      if (typeof setting !== "object" || setting === null) continue;
-      const candidate = setting as Partial<DesktopReaderSetting>;
-      if (
-        !isOneOf(candidate.viewMode, VIEW_MODES) ||
-        !isOneOf(candidate.readDirection, READ_DIRECTIONS) ||
-        !isOneOf(candidate.splitMode, SPLIT_MODES)
-      ) {
-        continue;
-      }
-      prefs.readerSettings[key] = {
-        viewMode: candidate.viewMode,
-        readDirection: candidate.readDirection,
-        splitMode: candidate.splitMode,
-      };
-    }
-  }
-  prefs.sourceOrder = parseIdList(record.sourceOrder).join(",");
-  prefs.enabledSourceIds = parseIdList(record.enabledSourceIds).join(",");
-  return prefs;
-}
-
-function chromeStorageArea(): chrome.storage.StorageArea | null {
-  if (typeof chrome === "undefined" || !chrome.storage?.local) return null;
-  return chrome.storage.local;
-}
-
-/**
- * Pagination keys a plugin may report, at the result level or inside `pageInfo`.
- *
- * The plugin guide only documents `{ currentPage, lastPage }`, but sources in the wild (and older
- * scripts) use `page` / `maxPage` / `total_pages`, sometimes on the listing object instead of on a
- * nested `pageInfo`. {@link normalisePageInfo} accepts every spelling so a catalog never silently
- * loses its page bar, exactly like the desktop host reads `pageInfo.lastPage` with a fallback.
- */
-export type PageInfoLike = {
-  currentPage?: unknown;
-  page?: unknown;
-  lastPage?: unknown;
-  maxPage?: unknown;
-  total_pages?: unknown;
-  totalPages?: unknown;
-  pageInfo?: PageInfoLike | null;
-};
-
-/** A 1-indexed page pair plus whether the plugin actually reported a total. */
-export type NormalisedPageInfo = PageInfo & {
-  /**
-   * `false` when no total was reported (`lastPage` then equals `currentPage`). The browse page bar
-   * keeps working in that case: it labels the page `"N / ?"` instead of inventing a denominator.
-   */
-  lastPageKnown: boolean;
-};
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
-/** Positive integer from a number or a numeric string; `null` for anything else. */
-function toPageNumber(value: unknown): number | null {
-  const parsed =
-    typeof value === "number"
-      ? value
-      : typeof value === "string" && value.trim() !== ""
-        ? Number.parseInt(value.trim(), 10)
-        : Number.NaN;
-  if (!Number.isFinite(parsed)) return null;
-  const page = Math.trunc(parsed);
-  return page > 0 ? page : null;
-}
-
-/**
- * `normalisePageInfo`: 1-indexed pages, `lastPage` never below `currentPage`.
- *
- * Accepts the whole listing result as well as a bare page-info object, and reads every convention a
- * plugin may use, in the documented order:
- * `currentPage ?? page ?? result.currentPage ?? result.page ?? fallback` and
- * `lastPage ?? maxPage ?? result.lastPage ?? result.maxPage ?? result.total_pages`.
- */
-export function normalisePageInfo(
-  source: PageInfoLike | unknown,
-  fallback: number,
-): NormalisedPageInfo {
-  const outer = asRecord(source) ?? {};
-  // A nested `pageInfo` wins, but a partial one still falls through to the result-level keys.
-  const info = asRecord(outer.pageInfo) ?? outer;
-
-  const currentPage =
-    toPageNumber(info.currentPage) ??
-    toPageNumber(info.page) ??
-    toPageNumber(outer.currentPage) ??
-    toPageNumber(outer.page) ??
-    Math.max(1, Math.trunc(Number(fallback) || 1));
-
-  const lastPage =
-    toPageNumber(info.lastPage) ??
-    toPageNumber(info.maxPage) ??
-    toPageNumber(info.total_pages) ??
-    toPageNumber(info.totalPages) ??
-    toPageNumber(outer.lastPage) ??
-    toPageNumber(outer.maxPage) ??
-    toPageNumber(outer.total_pages) ??
-    toPageNumber(outer.totalPages) ??
-    null;
-
-  return {
-    currentPage,
-    lastPage: Math.max(currentPage, lastPage ?? currentPage),
-    lastPageKnown: lastPage !== null,
-  };
-}
-
-/**
- * Episode total a plugin reported on the page itself, if any.
- *
- * The documented `PageInfo` only carries `currentPage`/`lastPage`, so a plugin that knows the real
- * episode count states it as an extra field. Every spelling a source may use is read, at the result
- * level first and then inside `pageInfo`, mirroring the documented-to-loose order of
- * {@link normalisePageInfo}.
- */
-export function reportedEpisodeTotal(result: unknown): number | null {
-  const outer = asRecord(result) ?? {};
-  const info = asRecord(outer.pageInfo) ?? {};
-  for (const container of [outer, info]) {
-    for (const field of ["total", "totalItems", "itemCount", "totalEpisodes"] as const) {
-      const total = toCountNumber(container[field]);
-      if (total !== null) return total;
-    }
-  }
-  return null;
-}
-
-/** Strictly positive integer from a number or a numeric string; `null` for anything else. */
-function toCountNumber(value: unknown): number | null {
-  const parsed =
-    typeof value === "number"
-      ? value
-      : typeof value === "string" && value.trim() !== ""
-        ? Number.parseInt(value.trim(), 10)
-        : Number.NaN;
-  if (!Number.isFinite(parsed)) return null;
-  const total = Math.trunc(parsed);
-  return total > 0 ? total : null;
-}
-
-/** Drops repeated cards; some sources paginate sloppily (same rule as `views/display.ts`). */
-function dedupeSeries(list: readonly ToonItem[]): ToonItem[] {
-  const seen = new Set<string>();
-  const out: ToonItem[] = [];
-  for (const item of list) {
-    const key = `${item.id}\u0000${item.entryEpisodeId ?? ""}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(item);
-  }
-  return out;
-}
-
-/** Drops repeated chapters by `wrId` (falling back to `href`). */
-function dedupeEpisodeList(list: readonly DesktopEpisodeItem[]): DesktopEpisodeItem[] {
-  const seen = new Set<string>();
-  const out: DesktopEpisodeItem[] = [];
-  for (const episode of list) {
-    const key = episode.wrId || episode.href;
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    out.push(episode);
-  }
-  return out;
-}
-
-function describeError(cause: unknown, fallback: string): string {
-  const message =
-    cause instanceof Error
-      ? cause.message
-      : typeof cause === "string"
-        ? cause
-        : "";
-  const trimmed = message.trim();
-  return trimmed === "" ? fallback : trimmed;
-}
-
-/** Accepts both `ToonItem[]` (`LoadedSource`) and `ListingResult` (sandbox bridge). */
-function toonListFromSearchResult(result: ToonItem[] | ListingResult | undefined): ToonItem[] {
-  if (Array.isArray(result)) return result;
-  if (result && Array.isArray(result.items)) return result.items;
-  return [];
-}
-
-/** `ReadHistoryRecord.toToonItem()` — the web history row has no `href`, so it stays blank. */
-export function toonItemFromHistory(record: HistoryRecord): DesktopToonItem {
-  return {
-    id: record.toonId,
-    title: record.title,
-    thumbUrl: record.thumbUrl,
-    href: "",
-    genre: "",
-    updatedAt: null,
-    sourceId: record.sourceId,
-  };
-}
-
-function favoriteToToon(record: FavoriteRecord): DesktopToonItem {
-  return {
-    id: record.id,
-    title: record.title,
-    thumbUrl: record.thumbUrl,
-    href: record.href,
-    genre: record.genre,
-    updatedAt: record.updatedAt,
-    sourceId: record.sourceId,
-    isFavorite: true,
-  };
-}
+import type { PageInfo, SearchSuggestion, ToonItem } from "../sources/types";
+
+import {
+  DESKTOP_PREFS_KEY,
+  EMPTY_NETWORK_SETTINGS,
+  EPISODE_SYNC_CONCURRENCY,
+  LOCAL_SOURCE,
+  MAX_SOURCE_SCRIPT_BYTES,
+  PAGE_SAVE_DEBOUNCE_MS,
+  SOURCE_BINDINGS_KEY,
+  chromeStorageArea,
+  dedupeEpisodeList,
+  dedupeSeries,
+  describeError,
+  favoriteToToon,
+  formatIdList,
+  mapCatalogTotals,
+  normalisePageInfo,
+  parseIdList,
+  parsePrefs,
+  reportedEpisodeTotal,
+  toCatalogTotal,
+  toonItemFromHistory,
+  toonListFromSearchResult,
+  type AppLanguage,
+  type CatalogTotal,
+  type CustomProxyConfig,
+  type DesktopBrowseTab,
+  type DesktopEpisodeItem,
+  type DesktopPrefs,
+  type DesktopReaderSetting,
+  type DesktopToonItem,
+  type DesktopUpdateState,
+  type EpisodeSortOrder,
+  type NetworkSettings,
+  type ProxyType,
+  type ReadDirection,
+  type ReleaseHistoryItem,
+  type Screen,
+  type SettingsCategory,
+  type SplitMode,
+  type ViewMode,
+} from "./desktop-types";
+
+import {
+  EPISODE_TOTAL_RANK,
+  ESTIMATE_PAGE_SIZE,
+  afterSourceChange,
+  browseTabId,
+  browseTabsForSource,
+  catalogTotalFromRow,
+  clampPage,
+  countEpisodeListing,
+  defaultProgressDisplayMode,
+  episodePosition,
+  firstThumb,
+  formatProgressBadge,
+  historyProgress,
+  hostOfOrigin,
+  isCountedTotal,
+  isNewerVersion,
+  needsEpisodeSync,
+  nextEpisodeNavigation,
+  prevEpisodeNavigation,
+  sortEpisodes,
+  startPageOnOpen,
+  totalFromPage,
+  workKey,
+  type EpisodeMetadata,
+  type EpisodeNavigation,
+  type EpisodePageShape,
+  type EpisodeTotalRank,
+  type KnownEpisodePage,
+  type ProgressDisplayMode,
+} from "./desktop-domain";
+
+import {
+  isStorageSource,
+  settingsTitleFor,
+  type SourceKind,
+} from "./desktop-labels";
+
+export {
+  APP_LANGUAGES,
+  DESKTOP_PREFS_KEY,
+  EMPTY_NETWORK_SETTINGS,
+  EPISODE_SORT_ORDERS,
+  PROXY_TYPES,
+  READ_DIRECTIONS,
+  SETTINGS_CATEGORIES,
+  SOURCE_BINDINGS_KEY,
+  SPLIT_MODES,
+  VIEW_MODES,
+  normalisePageInfo,
+  reportedEpisodeTotal,
+  toCatalogTotal,
+  toonItemFromHistory,
+} from "./desktop-types";
+export type {
+  AppLanguage,
+  CatalogTotal,
+  CustomProxyConfig,
+  DesktopBrowseTab,
+  DesktopEpisodeItem,
+  DesktopReaderSetting,
+  DesktopToonItem,
+  DesktopUpdateState,
+  EpisodeSortOrder,
+  NetworkSettings,
+  NormalisedPageInfo,
+  PageInfoLike,
+  ProxyType,
+  ReadDirection,
+  ReleaseHistoryItem,
+  Screen,
+  SettingsCategory,
+  SplitMode,
+  ViewMode,
+} from "./desktop-types";
+
+export {
+  FAVORITE_CATALOG_ID,
+  afterSourceChange,
+  browseTabId,
+  browseTabsForSource,
+  clampPage,
+  countEpisodeListing,
+  decodeReaderPage,
+  defaultProgressDisplayMode,
+  episodePosition,
+  formatProgressBadge,
+  historyProgress,
+  isAscendingOrder,
+  isCompletedPage,
+  isNewerVersion,
+  naturalCompare,
+  needsEpisodeSync,
+  needsEpisodeTotalRefresh,
+  nextEpisodeNavigation,
+  parseUpdateScore,
+  prevEpisodeNavigation,
+  resolveEpisodeTotal,
+  sortEpisodes,
+  startPageOnOpen,
+  totalFromPage,
+  workKey,
+} from "./desktop-domain";
+export type {
+  EpisodeMetadata,
+  EpisodeNavigation,
+  EpisodePageShape,
+  EpisodePosition,
+  KnownEpisodePage,
+  ProgressDisplayMode,
+} from "./desktop-domain";
+
+export {
+  appLanguageLabel,
+  isStorageSource,
+  readDirectionDescription,
+  readDirectionLabel,
+  readDirectionShortLabel,
+  resolveAppLanguage,
+  settingsTitleFor,
+  sourceDisplayTitle,
+  sourceKindLabel,
+  splitModeDescription,
+  splitModeLabel,
+  viewModeDescription,
+  viewModeLabel,
+  viewModeShortLabel,
+  resolveSourceKind,
+} from "./desktop-labels";
+export type { SourceKind } from "./desktop-labels";
 
 // ---------------------------------------------------------------------------------------------
 // the store

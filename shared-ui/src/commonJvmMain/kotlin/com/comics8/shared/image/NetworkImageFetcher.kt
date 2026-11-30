@@ -20,7 +20,7 @@ import kotlinx.coroutines.runInterruptible
 import okio.Buffer
 import okio.ByteString.Companion.encodeUtf8
 import okio.FileSystem
-import okio.source
+import okio.Path.Companion.toOkioPath
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -52,10 +52,8 @@ class NetworkImageFetcher(
                 } finally {
                     PREVIEW_SLOTS.release()
                 }
-                val buffer = Buffer()
-                file.source().use { buffer.writeAll(it) }
                 SourceFetchResult(
-                    source = ImageSource(buffer, FileSystem.SYSTEM),
+                    source = ImageSource(file.toOkioPath(), FileSystem.SYSTEM),
                     mimeType = "image/webp",
                     dataSource = DataSource.DISK,
                 )
@@ -67,23 +65,26 @@ class NetworkImageFetcher(
                 try {
                     if (!forceRetry && cacheFile.isFile && cacheFile.length() > 0L) {
                         cacheFile.setLastModified(System.currentTimeMillis())
-                        val buffer = Buffer()
-                        cacheFile.source().use { buffer.writeAll(it) }
                         SourceFetchResult(
-                            source = ImageSource(buffer, FileSystem.SYSTEM),
+                            source = ImageSource(cacheFile.toOkioPath(), FileSystem.SYSTEM),
                             mimeType = ZipImageFetcher.mimeType(ref.zipEntry ?: ref.path),
                             dataSource = DataSource.DISK,
                         )
                     } else {
                         val bytes = NetworkSourceRuntime.open(url).use { input -> input.readBytes() }
-                        if (bytes.isNotEmpty()) {
+                        val imageSource = if (bytes.isNotEmpty()) {
                             writeReaderCache(cacheFile, bytes, estimatedReaderCacheBytes)
                             evictReaderCache(cacheFile, estimatedReaderCacheBytes)
+                            if (cacheFile.isFile) {
+                                ImageSource(cacheFile.toOkioPath(), FileSystem.SYSTEM)
+                            } else {
+                                ImageSource(Buffer().apply { write(bytes) }, FileSystem.SYSTEM)
+                            }
+                        } else {
+                            ImageSource(Buffer(), FileSystem.SYSTEM)
                         }
-                        val buffer = Buffer()
-                        buffer.write(bytes)
                         SourceFetchResult(
-                            source = ImageSource(buffer, FileSystem.SYSTEM),
+                            source = imageSource,
                             mimeType = ZipImageFetcher.mimeType(ref.zipEntry ?: ref.path),
                             dataSource = DataSource.NETWORK,
                         )

@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,6 +53,8 @@ import com.comics8.shared.image.readerTile
 import com.comics8.shared.image.readerTileIdentity
 import com.comics8.shared.ui.LocalImageFallbacksProvider
 import com.comics8.shared.ui.theme.LocalStrings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun ReaderImage(
@@ -193,29 +196,44 @@ fun ReaderImage(
                 }
                 if (cropTarget != null) {
                     val cropKeyUrl = effectiveUrl.orEmpty()
-                    val cropRect = remember(cropTarget, half, cropKeyUrl) {
-                        ReaderCropRectCache.get(cropKeyUrl, half) ?: run {
-                            val w = cropTarget.width
-                            val h = cropTarget.height
-                            val regionLeft = if (half == ImageHalf.LEFT) 0 else w / 2
-                            val regionRight = if (half == ImageHalf.LEFT) w / 2 else w
-                            val computed = try {
-                                computeContentCropRect(
-                                    regionLeft = regionLeft,
-                                    regionTop = 0,
-                                    regionRight = regionRight,
-                                    regionBottom = h,
-                                    maxCropFractionX = 0.45f,
-                                    maxCropFractionY = 0.20f,
-                                    whiteThreshold = 225,
-                                    whiteRatio = 0.95f,
-                                    getPixelRgb = cropTarget.getPixelRgb,
-                                )
-                            } catch (_: Exception) {
-                                CropRect(regionLeft, 0, regionRight, h)
+                    val w = cropTarget.width
+                    val h = cropTarget.height
+                    val regionLeft = if (half == ImageHalf.LEFT) 0 else w / 2
+                    val regionRight = if (half == ImageHalf.LEFT) w / 2 else w
+                    val fallbackRect = remember(regionLeft, regionRight, h) {
+                        CropRect(regionLeft, 0, regionRight, h)
+                    }
+                    val cachedRect = remember(cropTarget, half, cropKeyUrl) {
+                        ReaderCropRectCache.get(cropKeyUrl, half)
+                    }
+                    val cropRect by produceState(
+                        initialValue = cachedRect ?: fallbackRect,
+                        key1 = cropTarget,
+                        key2 = half,
+                        key3 = cropKeyUrl,
+                    ) {
+                        if (cachedRect != null) {
+                            value = cachedRect
+                        } else {
+                            val computed = withContext(Dispatchers.Default) {
+                                try {
+                                    computeContentCropRect(
+                                        regionLeft = regionLeft,
+                                        regionTop = 0,
+                                        regionRight = regionRight,
+                                        regionBottom = h,
+                                        maxCropFractionX = 0.45f,
+                                        maxCropFractionY = 0.20f,
+                                        whiteThreshold = 225,
+                                        whiteRatio = 0.95f,
+                                        getPixelRgb = cropTarget.getPixelRgb,
+                                    )
+                                } catch (_: Exception) {
+                                    fallbackRect
+                                }
                             }
                             ReaderCropRectCache.put(cropKeyUrl, half, computed)
-                            computed
+                            value = computed
                         }
                     }
 

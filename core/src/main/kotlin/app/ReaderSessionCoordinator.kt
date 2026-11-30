@@ -45,11 +45,11 @@ internal class ReaderSessionCoordinator(
     private var pageSaveJob: Job? = null
     private var pageDwellSyncJob: Job? = null
     private var pendingPageSave: Triple<WorkId, String, Int>? = null
+    private var lastSavedPage: Triple<WorkId, String, Int>? = null
     private var lastDwellSyncAtMs: Long = 0L
     private var lastSyncedPage: Triple<WorkId, String, Int>? = null
     private var externalReaderSession: ExternalReaderSession? = null
     private var autoSwitchedEpisodeId: String? = null
-    private var preAutoSwitchViewMode: ViewMode? = null
     private var readerToastJob: Job? = null
 
     var lastViewedEpisode: EpisodeItem? = null
@@ -99,14 +99,17 @@ internal class ReaderSessionCoordinator(
             pageSize = series?.let { repository.sourceOrNull(it.sourceId)?.episodePageSize } ?: 100,
         )
         val nextEp = position.nextEpisodeIndex?.let(rawEpisodes::get)
-        val restoredMode = if (platform.autoSwitchWebtoonInReader) restoreAutoSwitchedViewMode() else current.viewMode
+        resetAutoScrollToast()
 
         val startPage = ReaderProgress.startPageOnOpen(episode.lastReadPage)
         if (series != null) {
             lastDwellSyncAtMs = openedAtMs
-            lastSyncedPage = Triple(series.workId(), episode.wrId, episode.lastReadPage)
+            val openedPageKey = Triple(series.workId(), episode.wrId, episode.lastReadPage)
+            lastSyncedPage = openedPageKey
+            lastSavedPage = openedPageKey
         } else {
             lastSyncedPage = null
+            lastSavedPage = null
         }
         state.update { curr ->
             val updatedRaw = curr.rawEpisodes.map {
@@ -125,7 +128,6 @@ internal class ReaderSessionCoordinator(
                 readerLoading = true,
                 readerError = null,
                 readerToastMessage = null,
-                viewMode = restoredMode,
             )
         }
         loadReaderImages(episode)
@@ -226,6 +228,7 @@ internal class ReaderSessionCoordinator(
     fun savePage(page: Int, seenThroughPage: Int = page) {
         val current = state.value
         if (externalReaderSession != null) {
+            if (current.currentEpisode?.lastReadPage == page) return
             state.update { curr ->
                 curr.copy(currentEpisode = curr.currentEpisode?.copy(lastReadPage = page))
             }
@@ -242,7 +245,7 @@ internal class ReaderSessionCoordinator(
         val workId = series.workId()
         val wrId = episode.wrId
         val key = Triple(workId, wrId, targetPage)
-        if (episode.lastReadPage == page && pendingPageSave == key) return
+        if (episode.lastReadPage == page && (pendingPageSave == key || lastSavedPage == key)) return
 
         state.update { curr ->
             updateEpisodePageState(curr, wrId, currentPage = page, persistedPage = targetPage)
@@ -252,6 +255,7 @@ internal class ReaderSessionCoordinator(
         pageSaveJob = scope.launch {
             delay(pageSaveDebounceMs)
             repository.saveEpisodePage(workId, wrId, targetPage)
+            lastSavedPage = key
             if (pendingPageSave == key) {
                 pendingPageSave = null
             }
@@ -288,6 +292,7 @@ internal class ReaderSessionCoordinator(
         pendingPageSave = null
         if (pending != null) {
             repository.saveEpisodePage(pending.first, pending.second, pending.third)
+            lastSavedPage = pending
         }
         return pending
     }
@@ -302,6 +307,7 @@ internal class ReaderSessionCoordinator(
         if (pending != null) {
             scope.launch {
                 repository.saveEpisodePage(pending.first, pending.second, pending.third)
+                lastSavedPage = pending
                 if (triggerPushAfterSave) {
                     lastSyncedPage = pending
                     repository.syncManager?.triggerDebouncedPush()
@@ -312,16 +318,17 @@ internal class ReaderSessionCoordinator(
         }
     }
 
-    fun flushAndSyncOnBackground() {
+    fun flushAndSyncOnBackground(): Job {
         pageDwellSyncJob?.cancel()
         pageDwellSyncJob = null
         pageSaveJob?.cancel()
         pageSaveJob = null
         val pending = pendingPageSave
         pendingPageSave = null
-        scope.launch {
+        return scope.launch {
             if (pending != null) {
                 repository.saveEpisodePage(pending.first, pending.second, pending.third)
+                lastSavedPage = pending
             }
             val res = repository.syncManager?.syncDeltaIfAutoEnabled()
             if (res?.success == true) {
@@ -339,7 +346,8 @@ internal class ReaderSessionCoordinator(
             externalReaderSession = null
             readerJob?.cancel()
             state.value.series?.sourceId?.let { NetworkSourceRuntime.disconnect(it) }
-            restoreAutoSwitchedViewMode()
+            resetAutoScrollToast()
+            platform.trimImageMemory()
             state.update {
                 it.copy(
                     screen = externalSession.returnScreen,
@@ -358,11 +366,13 @@ internal class ReaderSessionCoordinator(
             return
         }
         flushPendingPageSave(triggerPushAfterSave = true)
+        lastSavedPage = null
         readerJob?.cancel()
         state.value.series?.sourceId?.let { NetworkSourceRuntime.disconnect(it) }
         val current = state.value
         lastViewedEpisode = current.currentEpisode
-        val restoredMode = if (platform.autoSwitchWebtoonInReader) restoreAutoSwitchedViewMode() else current.viewMode
+        resetAutoScrollToast()
+        platform.trimImageMemory()
         state.update {
             it.copy(
                 screen = AppScreen.Series,
@@ -373,7 +383,6 @@ internal class ReaderSessionCoordinator(
                 readerError = null,
                 readerToastMessage = null,
                 showViewerOptions = false,
-                viewMode = restoredMode,
             )
         }
     }
@@ -479,10 +488,7 @@ internal class ReaderSessionCoordinator(
     }
 
     fun setViewMode(mode: ViewMode) {
-        if (platform.persistGlobalReaderDefaults) {
-            controller.singleViewPreference = mode
-        }
-        preAutoSwitchViewMode = null
+        controller.singleViewPreference = mode
         if (mode == ViewMode.AUTO) autoSwitchedEpisodeId = null
         state.update {
             val syncedSplitMode = when (mode) {
@@ -496,9 +502,7 @@ internal class ReaderSessionCoordinator(
     }
 
     fun setReadDirection(direction: ReadDirection) {
-        if (platform.persistGlobalReaderDefaults) {
-            controller.globalReadDirection = direction
-        }
+        controller.globalReadDirection = direction
         state.update { it.copy(readDirection = direction) }
         persistCurrentReaderSetting()
     }
@@ -582,27 +586,20 @@ internal class ReaderSessionCoordinator(
                 current.copy(imageAspectRatios = current.imageAspectRatios + (index to ratio))
             }
         }
-        if (platform.autoSwitchWebtoonInReader && ReaderDomain.isAutoScrollCandidate(index)) {
-            checkAndAutoSwitchToScroll(width, height)
+        if (ReaderDomain.isAutoScrollCandidate(index)) {
+            notifyWebtoonAutoScrollIfNeeded(width, height)
         }
     }
 
-    private fun checkAndAutoSwitchToScroll(width: Int, height: Int) {
+    private fun notifyWebtoonAutoScrollIfNeeded(width: Int, height: Int) {
         val currentEp = state.value.currentEpisode ?: return
         if (autoSwitchedEpisodeId == currentEp.wrId) return
-        val currentMode = state.value.viewMode
-        if (currentMode != ViewMode.AUTO) return
+        if (state.value.viewMode != ViewMode.AUTO) return
 
         if (ReaderDomain.isWebtoonStrip(width, height)) {
             autoSwitchedEpisodeId = currentEp.wrId
-            preAutoSwitchViewMode = currentMode
             val toast = I18n.strings(state.value.appLanguage).toastAutoSwitchedToScroll
-            state.update {
-                it.copy(
-                    viewMode = ViewMode.SCROLL,
-                    readerToastMessage = toast,
-                )
-            }
+            state.update { it.copy(readerToastMessage = toast) }
             readerToastJob?.cancel()
             readerToastJob = scope.launch {
                 delay(1000)
@@ -611,12 +608,9 @@ internal class ReaderSessionCoordinator(
         }
     }
 
-    private fun restoreAutoSwitchedViewMode(): ViewMode {
-        val mode = preAutoSwitchViewMode ?: state.value.viewMode
-        preAutoSwitchViewMode = null
+    private fun resetAutoScrollToast() {
         autoSwitchedEpisodeId = null
         readerToastJob?.cancel()
-        return mode
     }
 
     private fun updateEpisodePageState(
@@ -625,16 +619,26 @@ internal class ReaderSessionCoordinator(
         currentPage: Int,
         persistedPage: Int,
     ): AppUiState {
-        val updatedRaw = curr.rawEpisodes.map {
-            if (it.wrId == wrId) it.copy(lastReadPage = persistedPage) else it
+        val nextCurrent = curr.currentEpisode?.let {
+            if (it.wrId == wrId && it.lastReadPage != currentPage) it.copy(lastReadPage = currentPage) else it
         }
-        val updatedEpisodes = curr.episodes.map {
-            if (it.wrId == wrId) it.copy(lastReadPage = persistedPage) else it
+        val rawChanged = curr.rawEpisodes.any { it.wrId == wrId && it.lastReadPage != persistedPage }
+        val epsChanged = curr.episodes.any { it.wrId == wrId && it.lastReadPage != persistedPage }
+        if (nextCurrent === curr.currentEpisode && !rawChanged && !epsChanged) {
+            return curr
+        }
+        val updatedRaw = if (rawChanged) {
+            curr.rawEpisodes.map { if (it.wrId == wrId) it.copy(lastReadPage = persistedPage) else it }
+        } else {
+            curr.rawEpisodes
+        }
+        val updatedEpisodes = if (epsChanged) {
+            curr.episodes.map { if (it.wrId == wrId) it.copy(lastReadPage = persistedPage) else it }
+        } else {
+            curr.episodes
         }
         return curr.copy(
-            currentEpisode = curr.currentEpisode?.let {
-                if (it.wrId == wrId) it.copy(lastReadPage = currentPage) else it
-            },
+            currentEpisode = nextCurrent,
             rawEpisodes = updatedRaw,
             episodes = updatedEpisodes,
         )

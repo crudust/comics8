@@ -56,7 +56,6 @@ fun DownloadsPane(
     state: AppUiState,
     controller: SharedAppController,
     modifier: Modifier = Modifier,
-    onAddSource: (() -> Unit)? = null,
     onImportJs: (() -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
@@ -69,13 +68,10 @@ fun DownloadsPane(
         }
 
         when {
-            !state.packsReady -> {
-                LoadingPane(modifier = Modifier.weight(1f))
-            }
             state.activeSourceId == null -> {
                 EmptySourcePane(
                     modifier = Modifier.weight(1f),
-                    onAddSource = onAddSource ?: controller::openAddSourceSheet,
+                    onAddSource = controller::openSourceManager,
                     onImportJs = onImportJs,
                 )
             }

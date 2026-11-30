@@ -60,6 +60,9 @@ interface FavoriteDao {
     @Query("SELECT * FROM favorites ORDER BY COALESCE(updatedAt, '') DESC, savedAt DESC")
     suspend fun all(): List<FavoriteToon>
 
+    @Query("SELECT * FROM favorites WHERE sourceId = :sourceId ORDER BY COALESCE(updatedAt, '') DESC, savedAt DESC")
+    suspend fun bySource(sourceId: String): List<FavoriteToon>
+
     @Query("SELECT * FROM favorites WHERE toonId IN (:toonIds)")
     suspend fun byToonIds(toonIds: List<String>): List<FavoriteToon>
 
@@ -186,9 +189,6 @@ interface ReadEpisodeDao {
 
     @Query("SELECT * FROM read_episodes WHERE readAt > :since")
     suspend fun getSince(since: Long): List<ReadEpisode>
-
-    @Query("SELECT wrId FROM read_episodes WHERE sourceId = :sourceId AND toonId = :toonId")
-    suspend fun getReadWrIds(sourceId: String, toonId: String): List<String>
 
     @Query("SELECT COUNT(*) FROM read_episodes WHERE sourceId = :sourceId AND toonId = :toonId")
     suspend fun countByToon(sourceId: String, toonId: String): Int
@@ -484,13 +484,17 @@ suspend fun ToonCatalogDao.upsertAllCounted(entries: List<ToonCatalogEntry>) {
         entry.total()?.let { entry.workId().storageKey() to entry }
     }
     if (accepted.isEmpty()) return
-    val existing = byToonIds(accepted.map { it.second.id }.distinct())
+    val existing = accepted.map { it.second.id }.distinct()
+        .chunked(SQLITE_IN_CHUNK_SIZE)
+        .flatMap { chunk -> byToonIds(chunk) }
         .associate { it.workId().storageKey() to it.total() }
     val changed = accepted
         .filter { (key, entry) -> existing[key] != entry.total() }
         .map { it.second }
     if (changed.isNotEmpty()) upsertAll(changed)
 }
+
+internal const val SQLITE_IN_CHUNK_SIZE = 500
 
 @Suppress("NO_ACTUAL_FOR_EXPECT", "KotlinNoActualForExpect")
 expect object AppDatabaseConstructor : RoomDatabaseConstructor<AppDatabase> {

@@ -2,8 +2,6 @@ package com.comics8.core.app
 
 import com.comics8.core.i18n.AppStrings
 import com.comics8.core.model.AppUpdateState
-import com.comics8.core.model.ReadDirection
-import com.comics8.core.model.ViewMode
 import com.comics8.core.source.SourceSettings
 import com.comics8.core.storage.KeyValuePrefs
 import java.io.File
@@ -15,6 +13,7 @@ interface PlatformHost {
     fun materializeLocalRoots(): List<File>
 
     fun clearImageMemory() {}
+    fun trimImageMemory() {}
     fun clearImageFailures() {}
 
     fun pickLibraryFolder(): File? = null
@@ -35,15 +34,6 @@ interface PlatformHost {
     fun setNotificationEnabled(enabled: Boolean) {}
     fun setNotificationIntervalMinutes(minutes: Long) {}
 
-    val persistGlobalReaderDefaults: Boolean get() = false
-    val autoSwitchWebtoonInReader: Boolean get() = true
-    val markSeenOnFavoriteTab: Boolean get() = true
-    val initialLoadWithForce: Boolean get() = false
-    val collapseSearchClearsActiveSearch: Boolean get() = false
-    val refreshReaderUsesAsRefresh: Boolean get() = false
     val initialViewportWidthDp: Int get() = 0
     val initialViewportHeightDp: Int get() = 0
-    val initialViewMode: ViewMode get() = ViewMode.AUTO
-    val initialReadDirection: ReadDirection get() = ReadDirection.RIGHT_TO_LEFT
-    val initialPacksReady: Boolean get() = true
 }

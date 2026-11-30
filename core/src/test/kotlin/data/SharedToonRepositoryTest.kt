@@ -187,6 +187,69 @@ class SharedToonRepositoryTest {
         assertThat(store.getReadEpisode(workId, "ep3")?.lastPage).isEqualTo(3)
     }
 
+    @Test
+    fun syncAdapterHandlesMissingTitlesGracefullyAndSkipsBlankEpisodeIds() = runBlocking {
+        val store = InMemoryComicLocalStore()
+        val prefs = InMemoryKeyValuePrefs()
+        val adapter = StoreSyncStorageAdapter(store, prefs)
+        val incoming = org.json.JSONObject().apply {
+            put(
+                "favorites",
+                org.json.JSONArray().put(
+                    org.json.JSONObject().apply {
+                        put("sourceId", "stub")
+                        put("id", "fav1")
+                    },
+                ),
+            )
+            put(
+                "history",
+                org.json.JSONArray()
+                    .put(
+                        org.json.JSONObject().apply {
+                            put("sourceId", "stub")
+                            put("toonId", "w_bad")
+                            put("lastWrId", "")
+                        },
+                    )
+                    .put(
+                        org.json.JSONObject().apply {
+                            put("sourceId", "stub")
+                            put("toonId", "w_ok")
+                            put("lastWrId", "ep1")
+                        },
+                    ),
+            )
+            put(
+                "readEpisodes",
+                org.json.JSONArray()
+                    .put(
+                        org.json.JSONObject().apply {
+                            put("sourceId", "stub")
+                            put("toonId", "w_ok")
+                            put("wrId", "")
+                        },
+                    )
+                    .put(
+                        org.json.JSONObject().apply {
+                            put("sourceId", "stub")
+                            put("toonId", "w_ok")
+                            put("wrId", "ep1")
+                            put("readAt", 1000L)
+                        },
+                    ),
+            )
+        }
+
+        val counts = adapter.applyRemoteChanges(incoming, 2000L)
+        assertThat(counts.favorites).isEqualTo(1)
+        assertThat(counts.history).isEqualTo(1)
+        assertThat(counts.episodes).isEqualTo(1)
+        assertThat(store.getFavorite(WorkId("stub", "fav1"))?.title).isEmpty()
+        assertThat(store.getHistory(WorkId("stub", "w_bad"))).isNull()
+        assertThat(store.getHistory(WorkId("stub", "w_ok"))?.toonTitle).isEmpty()
+    }
+
     private class StubSource : ComicSource {
         override val id = "stub"
         override val displayName = "Stub"

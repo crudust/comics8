@@ -1,18 +1,32 @@
 package com.comics8.desktop
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
 import com.comics8.core.i18n.I18n
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.painter.BitmapPainter
@@ -32,13 +46,14 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.comics8.core.network.ImageFallbacks
 import com.comics8.core.network.ToonClient
+import com.comics8.core.source.SourceBindingManager
+import com.comics8.core.source.SourceBootstrap
 import com.comics8.core.source.SourceLocator
 import com.comics8.core.source.SourceRegistry
 import com.comics8.core.source.js.JsPackStore
 import com.comics8.core.source.network.NetworkSourceStore
-import com.comics8.core.source.network.NetworkSourceConfig
 import com.comics8.core.source.network.NetworkSourceRuntime
-import com.comics8.core.source.network.loadSources
+import com.comics8.shared.db.RoomComicLocalStore
 import com.comics8.shared.db.openDesktopDatabase
 import java.awt.Desktop
 import java.awt.FileDialog
@@ -68,12 +83,37 @@ import com.comics8.desktop.ui.reader.ReaderPane
 import com.comics8.desktop.ui.reader.isReaderKeyDispatchActive
 import com.comics8.desktop.ui.util.DesktopCoil
 import com.comics8.shared.ui.LocalImageFallbacksProvider
+import com.comics8.shared.ui.LocalPlatformBackHandler
 import com.comics8.shared.ui.LocalPlatformUiBridge
 import com.comics8.shared.ui.PlatformUiBridge
 import com.comics8.shared.ui.SharedAppShell
 import com.comics8.shared.ui.theme.ComicsTheme
 import com.comics8.shared.ui.theme.LocalStrings
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.skia.Image
+
+internal class DesktopBackHandlerStack {
+    private val handlers = ArrayDeque<() -> Unit>()
+
+    fun register(handler: () -> Unit) {
+        handlers.addLast(handler)
+    }
+
+    fun unregister(handler: () -> Unit) {
+        val idx = handlers.indexOfLast { it === handler }
+        if (idx >= 0) {
+            handlers.removeAt(idx)
+        }
+    }
+
+    fun dispatch(): Boolean {
+        val top = handlers.lastOrNull() ?: return false
+        top()
+        return true
+    }
+}
 
 fun main(args: Array<String>) {
     System.setProperty("apple.awt.application.appearance", "system")
@@ -93,22 +133,12 @@ fun main(args: Array<String>) {
             SourceRegistry().also {
                 DesktopSourcePrefs.registry = it
                 DesktopSourcePrefs.migrateIfNeeded()
-                val loaded = jsPackStore.loadInto(it)
-                val networkSources = networkSourceStore.loadSources()
-                networkSources.forEach(it::add)
-                val migratedInstalled = DesktopSourcePrefs.installedIds()
-                    .map(NetworkSourceConfig::normalizeId)
-                    .toSet()
-                DesktopSourcePrefs.storedActiveRaw()?.let { active ->
-                    val migrated = NetworkSourceConfig.normalizeId(active)
-                    if (migrated != active) DesktopSourcePrefs.setActiveSourceId(migrated)
-                }
-                val loadedIds = loaded.map { source -> source.id } + networkSources.map { source -> source.id }
-                if (loadedIds.isNotEmpty()) {
-                    DesktopSourcePrefs.setInstalledIds(
-                        migratedInstalled + loadedIds,
-                    )
-                }
+                SourceBootstrap.loadAndMigrate(
+                    registry = it,
+                    jsPackStore = jsPackStore,
+                    networkSourceStore = networkSourceStore,
+                    sourceSettings = DesktopSourcePrefs,
+                )
             }
         }
         val locator = remember { SourceLocator { registry } }
@@ -122,7 +152,11 @@ fun main(args: Array<String>) {
                 DesktopCoil.configure(imageClient, registry)
             }
         }
-        val syncManager = remember { DesktopSyncManager(database, toonClient) }
+        val bindingManager = remember { SourceBindingManager.desktopDefault() }
+        val localStore = remember(database) { RoomComicLocalStore(database) }
+        val syncManager = remember {
+            DesktopSyncManager(database, toonClient, bindingManager = bindingManager, store = localStore)
+        }
         val downloadManager = remember {
             com.comics8.desktop.data.DesktopDownloadManager(
                 database,
@@ -130,6 +164,7 @@ fun main(args: Array<String>) {
                 isSourceEnabled = sourceEnabled,
                 sources = registry,
                 installedIds = installedIds,
+                store = localStore,
             )
         }
         val repository = remember {
@@ -141,6 +176,8 @@ fun main(args: Array<String>) {
                 sources = registry,
                 isSourceEnabled = sourceEnabled,
                 installedIds = installedIds,
+                bindingManager = bindingManager,
+                store = localStore,
             )
         }
         val viewModel = remember { DesktopViewModel(repository, jsPackStore, networkSourceStore) }
@@ -158,11 +195,9 @@ fun main(args: Array<String>) {
             }
         }
         val state by viewModel.state.collectAsState()
-        LaunchedEffect(Unit) {
-            viewModel.onImportedPacksReady()
-        }
 
         val readerKeyDispatcher = remember { ReaderKeyDispatcher() }
+        val backHandlerStack = remember { DesktopBackHandlerStack() }
 
         val windowState = rememberWindowState(
             width = 1280.dp,
@@ -170,8 +205,21 @@ fun main(args: Array<String>) {
             placement = if (state.isFullscreen) WindowPlacement.Fullscreen else WindowPlacement.Floating,
         )
 
+        val closeScope = rememberCoroutineScope()
+        var isClosing by remember { mutableStateOf(false) }
+
         Window(
-            onCloseRequest = ::exitApplication,
+            onCloseRequest = {
+                if (!isClosing) {
+                    isClosing = true
+                    closeScope.launch {
+                        withTimeoutOrNull(1_500L) {
+                            viewModel.onAppBackgrounded().join()
+                        }
+                        exitApplication()
+                    }
+                }
+            },
             title = "Comics8",
             icon = rememberApplicationIcon(),
             state = windowState,
@@ -189,7 +237,9 @@ fun main(args: Array<String>) {
 
                     when {
                         isBack -> {
-                            viewModel.goBack()
+                            if (!backHandlerStack.dispatch()) {
+                                viewModel.goBack()
+                            }
                             true
                         }
                         isForward -> {
@@ -197,7 +247,9 @@ fun main(args: Array<String>) {
                             true
                         }
                         key == Key.Escape -> {
-                            viewModel.goBack()
+                            if (!backHandlerStack.dispatch()) {
+                                viewModel.goBack()
+                            }
                             true
                         }
                         viewModel.state.value.isReaderKeyDispatchActive() -> readerKeyDispatcher.dispatch(event)
@@ -217,7 +269,12 @@ fun main(args: Array<String>) {
                 }
                 val listener = object : java.awt.event.WindowAdapter() {
                     override fun windowIconified(e: java.awt.event.WindowEvent?) {
+                        viewModel.onAppBackgrounded()
                         DesktopCoil.trimMemory()
+                    }
+
+                    override fun windowDeactivated(e: java.awt.event.WindowEvent?) {
+                        viewModel.onAppBackgrounded()
                     }
                 }
                 window.addWindowListener(listener)
@@ -257,6 +314,7 @@ fun main(args: Array<String>) {
                             state = state,
                             viewModel = viewModel,
                             fallbacksProvider = { url -> ImageFallbacks.forUrl(url, registry) },
+                            backHandlerStack = backHandlerStack,
                         )
                     }
                 }
@@ -274,12 +332,21 @@ private fun rememberApplicationIcon(): BitmapPainter = remember {
 }
 
 @Composable
-fun ComicsDesktopApp(
+internal fun ComicsDesktopApp(
     state: DesktopUiState,
     viewModel: DesktopViewModel,
     fallbacksProvider: (String) -> List<String> = { emptyList() },
+    backHandlerStack: DesktopBackHandlerStack = remember { DesktopBackHandlerStack() },
 ) {
     val strings = remember(state.appLanguage) { I18n.strings(state.appLanguage) }
+    var toastMessage by remember { mutableStateOf<String?>(null) }
+    var toastNonce by remember { mutableIntStateOf(0) }
+    LaunchedEffect(toastNonce) {
+        if (toastNonce > 0 && toastMessage != null) {
+            delay(2_200L)
+            toastMessage = null
+        }
+    }
     val platformBridge = remember {
         object : PlatformUiBridge {
             override fun copyToClipboard(label: String, text: String) {
@@ -289,7 +356,12 @@ fun ComicsDesktopApp(
                 }
             }
 
-            override fun showToast(message: String) = Unit
+            override fun showToast(message: String) {
+                if (message.isNotBlank()) {
+                    toastMessage = message
+                    toastNonce++
+                }
+            }
 
             override fun openUrl(url: String) {
                 try {
@@ -301,13 +373,55 @@ fun ComicsDesktopApp(
             }
         }
     }
+    val backHandler: @Composable (Boolean, () -> Unit) -> Unit = remember(backHandlerStack) {
+        { enabled, onBack ->
+            val currentOnBack by rememberUpdatedState(onBack)
+            val callback = remember { { currentOnBack() } }
+            DisposableEffect(backHandlerStack, enabled) {
+                if (enabled) {
+                    backHandlerStack.register(callback)
+                    onDispose { backHandlerStack.unregister(callback) }
+                } else {
+                    onDispose {}
+                }
+            }
+        }
+    }
 
     CompositionLocalProvider(
         LocalStrings provides strings,
         LocalPlatformUiBridge provides platformBridge,
+        LocalPlatformBackHandler provides backHandler,
         LocalImageFallbacksProvider provides fallbacksProvider,
     ) {
-        ComicsDesktopAppContent(state = state, viewModel = viewModel)
+        Box(modifier = Modifier.fillMaxSize()) {
+            ComicsDesktopAppContent(state = state, viewModel = viewModel)
+            val message = toastMessage
+            AnimatedVisibility(
+                visible = message != null,
+                enter = fadeIn() + slideInVertically(initialOffsetY = { it }),
+                exit = fadeOut() + slideOutVertically(targetOffsetY = { it }),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 28.dp),
+            ) {
+                if (message != null) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.92f),
+                        shadowElevation = 6.dp,
+                    ) {
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.inverseOnSurface,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -377,7 +491,7 @@ private fun ComicsDesktopAppContent(
             },
             browsePaneWrapper = { gridState, paneContent ->
                 val canSwipePage = state.tab?.paginated == true && !state.loading && !state.isSearch && state.lastPage > 1
-                val canPullRefresh = state.packsReady && state.activeSourceId != null && !state.loading
+                val canPullRefresh = state.activeSourceId != null && !state.loading
                 Box(
                     modifier = Modifier
                         .fillMaxSize()

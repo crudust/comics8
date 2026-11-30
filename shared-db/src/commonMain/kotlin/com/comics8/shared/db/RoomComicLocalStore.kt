@@ -33,16 +33,27 @@ class RoomComicLocalStore(
             }
         }
 
+    private suspend inline fun <T> queryByWorkIds(
+        workIds: List<WorkId>,
+        crossinline queryChunk: suspend (List<String>) -> List<T>,
+        crossinline keyOf: (T) -> String,
+    ): List<T> {
+        if (workIds.isEmpty()) return emptyList()
+        val wanted = workIds.mapTo(HashSet(workIds.size)) { it.storageKey() }
+        val distinctIds = workIds.map { it.toonId }.distinct()
+        return distinctIds.chunked(SQLITE_IN_CHUNK_SIZE)
+            .flatMap { chunk -> queryChunk(chunk) }
+            .filter { keyOf(it) in wanted }
+    }
+
     // --- Favorites ---
     override suspend fun countFavorites(): Int = favoriteDao.count()
     override suspend fun getAllFavorites(): List<FavoriteRecord> = favoriteDao.all().map { it.toRecord() }
-    override suspend fun getFavoritesByWorkIds(workIds: List<WorkId>): List<FavoriteRecord> {
-        if (workIds.isEmpty()) return emptyList()
-        val wanted = workIds.map { it.storageKey() }.toSet()
-        return favoriteDao.byToonIds(workIds.map { it.toonId }.distinct())
-            .filter { it.workId().storageKey() in wanted }
+    override suspend fun getFavoritesBySource(sourceId: String): List<FavoriteRecord> =
+        favoriteDao.bySource(sourceId).map { it.toRecord() }
+    override suspend fun getFavoritesByWorkIds(workIds: List<WorkId>): List<FavoriteRecord> =
+        queryByWorkIds(workIds, favoriteDao::byToonIds) { it.workId().storageKey() }
             .map { it.toRecord() }
-    }
     override suspend fun getFavoritesSince(since: Long): List<FavoriteRecord> =
         favoriteDao.getSince(since).map { it.toRecord() }
     override suspend fun getFavorite(workId: WorkId): FavoriteRecord? = favoriteDao.get(workId)?.toRecord()
@@ -58,13 +69,9 @@ class RoomComicLocalStore(
 
     // --- Seen ---
     override suspend fun countSeen(): Int = seenDao.count()
-    override suspend fun getSeenByWorkIds(workIds: List<WorkId>): Map<String, SeenRecord> {
-        if (workIds.isEmpty()) return emptyMap()
-        val wanted = workIds.map { it.storageKey() }.toSet()
-        return seenDao.byToonIds(workIds.map { it.toonId }.distinct())
-            .filter { it.workId().storageKey() in wanted }
+    override suspend fun getSeenByWorkIds(workIds: List<WorkId>): Map<String, SeenRecord> =
+        queryByWorkIds(workIds, seenDao::byToonIds) { it.workId().storageKey() }
             .associate { it.workId().storageKey() to it.toRecord() }
-    }
     override suspend fun upsertSeenAll(items: List<SeenRecord>) =
         seenDao.upsertAll(items.map { it.toRoom() })
 
@@ -93,16 +100,9 @@ class RoomComicLocalStore(
         readEpisodeDao.getReadEpisode(workId, wrId)?.toRecord()
     override suspend fun countReadEpisodesByToon(workId: WorkId): Int =
         readEpisodeDao.countByToon(workId)
-    override suspend fun countReadEpisodesByWorkIds(workIds: List<WorkId>): Map<String, Int> {
-        if (workIds.isEmpty()) return emptyMap()
-        val wanted = workIds.map { it.storageKey() }.toSet()
-        return readEpisodeDao.countsByToonIds(workIds.map { it.toonId }.distinct())
-            .mapNotNull { row ->
-                val key = row.storageKey()
-                if (key in wanted) key to row.readCount else null
-            }
-            .toMap()
-    }
+    override suspend fun countReadEpisodesByWorkIds(workIds: List<WorkId>): Map<String, Int> =
+        queryByWorkIds(workIds, readEpisodeDao::countsByToonIds) { it.storageKey() }
+            .associate { it.storageKey() to it.readCount }
     override suspend fun upsertReadEpisode(item: ReadEpisodeRecord) =
         readEpisodeDao.markRead(item.toRoom())
     override suspend fun upsertReadEpisodes(items: List<ReadEpisodeRecord>) =
@@ -118,13 +118,9 @@ class RoomComicLocalStore(
         readHistoryDao.all().map { it.toRecord() }
     override suspend fun getHistoryBySource(sourceId: String): List<ReadHistoryRecord> =
         readHistoryDao.bySource(sourceId).map { it.toRecord() }
-    override suspend fun getHistoryByWorkIds(workIds: List<WorkId>): List<ReadHistoryRecord> {
-        if (workIds.isEmpty()) return emptyList()
-        val wanted = workIds.map { it.storageKey() }.toSet()
-        return readHistoryDao.byToonIds(workIds.map { it.toonId }.distinct())
-            .filter { it.workId().storageKey() in wanted }
+    override suspend fun getHistoryByWorkIds(workIds: List<WorkId>): List<ReadHistoryRecord> =
+        queryByWorkIds(workIds, readHistoryDao::byToonIds) { it.workId().storageKey() }
             .map { it.toRecord() }
-    }
     override suspend fun getHistorySince(since: Long): List<ReadHistoryRecord> =
         readHistoryDao.getSince(since).map { it.toRecord() }
     override suspend fun getHistory(workId: WorkId): ReadHistoryRecord? =
@@ -153,14 +149,10 @@ class RoomComicLocalStore(
     // --- Toon Catalog ---
     override suspend fun getCatalogEntry(workId: WorkId): ToonCatalogRecord? =
         toonCatalogDao.get(workId)?.toRecord()
-    override suspend fun getCatalogTotalsByWorkIds(workIds: List<WorkId>): Map<String, EpisodeListingTotal> {
-        if (workIds.isEmpty()) return emptyMap()
-        val wanted = workIds.map { it.storageKey() }.toSet()
-        return toonCatalogDao.byToonIds(workIds.map { it.toonId }.distinct())
-            .filter { it.workId().storageKey() in wanted }
+    override suspend fun getCatalogTotalsByWorkIds(workIds: List<WorkId>): Map<String, EpisodeListingTotal> =
+        queryByWorkIds(workIds, toonCatalogDao::byToonIds) { it.workId().storageKey() }
             .mapNotNull { entry -> entry.total()?.let { entry.workId().storageKey() to it } }
             .toMap()
-    }
     override suspend fun recordCatalogTotal(workId: WorkId, total: EpisodeListingTotal?, updatedAt: Long): Boolean =
         toonCatalogDao.recordTotal(workId, total, updatedAt)
     override suspend fun upsertCatalogEntries(entries: List<ToonCatalogRecord>) {
@@ -172,6 +164,11 @@ class RoomComicLocalStore(
         tombstoneDao.getSince(since).map { TombstoneRecord(it.entityType, it.entityId, it.deletedAt) }
     override suspend fun recordTombstone(entityType: String, entityId: String, deletedAt: Long) =
         tombstoneDao.insert(Tombstone(entityType, entityId, deletedAt))
+    override suspend fun recordTombstones(items: List<TombstoneRecord>) {
+        if (items.isNotEmpty()) {
+            tombstoneDao.insertAll(items.map { Tombstone(it.entityType, it.entityId, it.deletedAt) })
+        }
+    }
     override suspend fun deleteTombstone(entityType: String, entityId: String) =
         tombstoneDao.delete(entityType, entityId)
     override suspend fun deleteTombstonesOlderThan(cutoff: Long) =

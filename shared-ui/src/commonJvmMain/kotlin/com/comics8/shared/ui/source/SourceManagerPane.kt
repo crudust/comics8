@@ -26,12 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.DragHandle
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Button
@@ -77,7 +72,9 @@ import com.comics8.core.source.SourceType
 import com.comics8.core.source.WorkId
 import com.comics8.core.source.network.NetworkLibrarySource
 import com.comics8.core.source.resolveSourceType
+import com.comics8.shared.ui.components.icon
 import com.comics8.shared.ui.PlatformBackHandler
+import com.comics8.shared.ui.settings.SectionTitle
 import com.comics8.shared.ui.theme.LocalStrings
 import kotlin.math.roundToInt
 
@@ -186,7 +183,7 @@ fun SourceManagerPane(
             modifier = Modifier.fillMaxSize(),
         ) {
             item {
-                SectionHeader(title = strings.sectionStorageSources, icon = Icons.Default.Storage)
+                SectionTitle(title = strings.sectionStorageSources, icon = Icons.Default.Storage)
             }
 
             if (localSource != null) {
@@ -198,7 +195,7 @@ fun SourceManagerPane(
                     }
 
                     SourceItemCard(
-                        icon = Icons.Default.Folder,
+                        icon = SourceType.LOCAL.icon(),
                         title = localSource.displayTitle(strings),
                         subtitle = subtitle,
                         onClick = { selectedSourceForDetail = localSource },
@@ -214,7 +211,7 @@ fun SourceManagerPane(
                         onReorder = controller::reorderStorageSources,
                     ) { source, dragModifier, isDragging ->
                         val sType = source.resolveSourceType()
-                        val icon = if (sType == SourceType.SMB) Icons.Default.Dns else Icons.Default.Cloud
+                        val icon = sType.icon()
                         val subtitle = when (sType) {
                             SourceType.SMB -> {
                                 val netSource = source as? NetworkLibrarySource
@@ -249,7 +246,7 @@ fun SourceManagerPane(
 
             item {
                 Spacer(Modifier.height(4.dp))
-                SectionHeader(title = strings.sectionOnlineSources, icon = Icons.Default.Public)
+                SectionTitle(title = strings.sectionOnlineSources, icon = Icons.Default.Public)
             }
             if (onlineSources.isEmpty()) {
                 item {
@@ -270,7 +267,7 @@ fun SourceManagerPane(
                         onReorder = controller::reorderOnlineSources,
                     ) { source, dragModifier, isDragging ->
                         val sType = source.resolveSourceType()
-                        val icon = if (sType == SourceType.JS) Icons.Default.Description else Icons.Default.Language
+                        val icon = sType.icon()
                         val subtitle = sType.displayLabel(strings)
 
                         SourceItemCard(
@@ -306,28 +303,6 @@ fun SourceManagerPane(
                 showAddOptions = false
                 controller.openAddSourceSheet()
             },
-        )
-    }
-}
-
-@Composable
-private fun SectionHeader(title: String, icon: ImageVector) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -628,19 +603,19 @@ private fun SourceAddOptionsDialog(
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                 )
                 AddOptionItem(
-                    icon = Icons.Default.Folder,
+                    icon = SourceType.LOCAL.icon(),
                     title = strings.sourceLocalFolder,
                     description = strings.sourceLocalFolderDesc,
                     onClick = onAddLocalFolder,
                 )
                 AddOptionItem(
-                    icon = Icons.Default.Dns,
+                    icon = SourceType.SMB.icon(),
                     title = strings.sourceSmb,
                     description = strings.sourceSmbDesc,
                     onClick = onAddSmb,
                 )
                 AddOptionItem(
-                    icon = Icons.Default.Cloud,
+                    icon = SourceType.WEBDAV.icon(),
                     title = strings.sourceWebDav,
                     description = strings.sourceWebDavDesc,
                     onClick = onAddWebDav,
@@ -658,7 +633,7 @@ private fun SourceAddOptionsDialog(
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                 )
                 AddOptionItem(
-                    icon = Icons.Default.Description,
+                    icon = SourceType.JS.icon(),
                     title = strings.sourceJsExtension,
                     description = strings.sourceJsExtensionDesc,
                     onClick = onAddJs,

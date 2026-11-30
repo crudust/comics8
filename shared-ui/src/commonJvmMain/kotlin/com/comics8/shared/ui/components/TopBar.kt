@@ -2,7 +2,6 @@ package com.comics8.shared.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -27,12 +26,9 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -121,20 +117,8 @@ fun TopBar(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             val backDesc = if (compactMode) strings.actionGoBack else strings.actionBack
-            if (state.screen == AppScreen.Reader) {
-                IconButton(onClick = controller::closeReader) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = backDesc)
-                }
-            } else if (state.screen == AppScreen.Series) {
-                IconButton(onClick = controller::closeSeries) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = backDesc)
-                }
-            } else if (state.screen == AppScreen.History) {
-                IconButton(onClick = controller::closeHistory) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = backDesc)
-                }
-            } else if (state.screen == AppScreen.Downloads) {
-                IconButton(onClick = controller::closeDownloads) {
+            if (state.screen in BackNavigableTopBarScreens) {
+                IconButton(onClick = { controller.goBack() }) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = backDesc)
                 }
             }
@@ -150,19 +134,20 @@ fun TopBar(
                     modifier = Modifier.weight(1f),
                 )
             } else {
+                val titleText = when (state.screen) {
+                    AppScreen.Reader -> state.currentEpisode?.title.orEmpty().ifBlank { strings.navReader }
+                    AppScreen.Series -> state.series?.title.orEmpty()
+                    AppScreen.History -> strings.navHistory
+                    AppScreen.Downloads -> {
+                        val label = state.sourceRegistry.displaySourceTitle(state.activeSourceId, strings)
+                        strings.navStorageNamed(label)
+                    }
+                    AppScreen.Settings -> strings.navSettings
+                    AppScreen.SourceManager -> strings.navSourceManager
+                    AppScreen.Browse -> ""
+                }
                 Text(
-                    text = when (state.screen) {
-                        AppScreen.Reader -> state.currentEpisode?.title.orEmpty().ifBlank { strings.navReader }
-                        AppScreen.Series -> state.series?.title.orEmpty()
-                        AppScreen.Browse -> state.sourceRegistry.displaySourceTitle(state.activeSourceId, strings)
-                        AppScreen.History -> strings.navHistory
-                        AppScreen.Downloads -> {
-                            val label = state.sourceRegistry.displaySourceTitle(state.activeSourceId, strings)
-                            strings.navStorageNamed(label)
-                        }
-                        AppScreen.Settings -> strings.navSettings
-                        AppScreen.SourceManager -> strings.navSourceManager
-                    },
+                    text = titleText,
                     style = if (compactMode) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -222,42 +207,26 @@ fun TopBar(
                 val hist = state.seriesHistory
                 val buttonPadding = PaddingValues(horizontal = if (compactMode) 8.dp else 10.dp, vertical = 4.dp)
                 val iconGap = if (compactMode) 2.dp else 4.dp
-                if (hist != null) {
-                    TextButton(
-                        onClick = controller::resumeSeries,
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = buttonPadding,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(iconGap))
-                        Text(
-                            text = strings.actionResumeSeriesWithProgress(state.progressLabel(hist)),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                } else {
-                    TextButton(
-                        onClick = controller::openFirstEpisode,
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = buttonPadding,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(iconGap))
-                        Text(
-                            text = strings.actionStartFromBeginning,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
+                TextButton(
+                    onClick = if (hist != null) controller::resumeSeries else controller::openFirstEpisode,
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = buttonPadding,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(iconGap))
+                    Text(
+                        text = if (hist != null) {
+                            strings.actionResumeSeriesWithProgress(state.progressLabel(hist))
+                        } else {
+                            strings.actionStartFromBeginning
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
                 if (state.writesDownloads) {
                     IconButton(onClick = controller::openDownloadOptions) {
@@ -309,20 +278,9 @@ fun TopBar(
                         }
                     }
                 }
-                IconButton(onClick = { controller.toggleFavorite() }) {
-                    Icon(
-                        imageVector = if (state.seriesFavorited) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                        contentDescription = if (state.seriesFavorited) strings.actionRemoveFavorite else strings.actionAddFavorite,
-                        tint = if (state.seriesFavorited) {
-                            MonochromeTheme.Gold
-                        } else {
-                            MaterialTheme.colorScheme.onBackground
-                        },
-                    )
-                }
             }
 
-            if (state.screen == AppScreen.Reader && state.series != null) {
+            if (state.screen == AppScreen.Series || (state.screen == AppScreen.Reader && state.series != null)) {
                 IconButton(onClick = { controller.toggleFavorite() }) {
                     Icon(
                         imageVector = if (state.seriesFavorited) Icons.Filled.Star else Icons.Outlined.StarBorder,
@@ -639,13 +597,7 @@ private fun SourceTitleDropdown(
     var expanded by remember { mutableStateOf(false) }
     val activeSource = sources.firstOrNull { it.id == activeSourceId }
     val label = activeSource.displayTitle(strings)
-    val activeType = activeSource?.resolveSourceType() ?: SourceType.LOCAL
-    val activeIcon = when (activeType) {
-        SourceType.LOCAL -> Icons.Default.Folder
-        SourceType.SMB -> Icons.Default.Dns
-        SourceType.WEBDAV -> Icons.Default.Cloud
-        SourceType.JS -> Icons.Default.Description
-    }
+    val activeIcon = (activeSource?.resolveSourceType() ?: SourceType.LOCAL).icon()
 
     Box(modifier = modifier) {
         Row(
@@ -676,100 +628,88 @@ private fun SourceTitleDropdown(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        MaterialTheme(
-            shapes = MaterialTheme.shapes.copy(
-                extraSmall = RoundedCornerShape(12.dp),
-                small = RoundedCornerShape(12.dp),
-                medium = RoundedCornerShape(12.dp),
-            ),
+        StyledDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
         ) {
-            DropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { expanded = false },
-                modifier = Modifier.border(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                    shape = RoundedCornerShape(12.dp),
-                ),
-            ) {
-                if (sources.isNotEmpty()) {
-                    sources.forEach { source ->
-                        val isSelected = source.id == activeSourceId
-                        val sType = source.resolveSourceType()
-                        val itemIcon = when (sType) {
-                            SourceType.LOCAL -> Icons.Default.Folder
-                            SourceType.SMB -> Icons.Default.Dns
-                            SourceType.WEBDAV -> Icons.Default.Cloud
-                            SourceType.JS -> Icons.Default.Description
-                        }
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = source.displayTitle(strings),
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                )
-                            },
-                            leadingIcon = {
+            if (sources.isNotEmpty()) {
+                sources.forEach { source ->
+                    val isSelected = source.id == activeSourceId
+                    val itemIcon = source.resolveSourceType().icon()
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = source.displayTitle(strings),
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = itemIcon,
+                                contentDescription = null,
+                                tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        trailingIcon = if (isSelected) {
+                            {
                                 Icon(
-                                    imageVector = itemIcon,
-                                    contentDescription = null,
-                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = strings.labelSelected,
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(18.dp),
                                 )
-                            },
-                            trailingIcon = if (isSelected) {
-                                {
-                                    Icon(
-                                        imageVector = Icons.Default.Check,
-                                        contentDescription = strings.labelSelected,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            } else null,
-                            onClick = {
-                                onSelect(source.id)
-                                expanded = false
-                            },
-                        )
-                    }
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
-                        modifier = Modifier.padding(vertical = 4.dp),
+                            }
+                        } else null,
+                        onClick = {
+                            onSelect(source.id)
+                            expanded = false
+                        },
                     )
                 }
-                DropdownMenuItem(
-                    text = { Text(strings.navSourceManager) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Storage,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                    onClick = {
-                        expanded = false
-                        onOpenSourceManager()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(strings.navSettings) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                    onClick = {
-                        expanded = false
-                        onOpenSettings()
-                    },
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
+                    modifier = Modifier.padding(vertical = 4.dp),
                 )
             }
+            DropdownMenuItem(
+                text = { Text(strings.navSourceManager) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Storage,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    onOpenSourceManager()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(strings.navSettings) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    onOpenSettings()
+                },
+            )
         }
     }
 }
+
+private val BackNavigableTopBarScreens = setOf(
+    AppScreen.Reader,
+    AppScreen.Series,
+    AppScreen.History,
+    AppScreen.Downloads,
+)

@@ -28,6 +28,7 @@ import com.comics8.core.source.SourceRegistry
 import com.comics8.core.source.local.CoverThumbCache
 import com.comics8.core.source.local.ZipImageUri
 import com.comics8.desktop.ui.util.DesktopCoil
+import com.comics8.core.image.ImageCacheConfig
 import com.comics8.core.image.ReaderDecodeSizing
 import com.comics8.shared.image.SkiaThumbEncoder
 import com.comics8.shared.image.readerImageSizing
@@ -63,6 +64,11 @@ class DesktopImageCacheTest {
             coverThumbs = thumbs,
         )
         return loader to tempRoot
+    }
+
+    @Test
+    fun desktopMemoryCacheUsesSharedConfigCap() {
+        assertThat(DesktopCoil.memoryCache.maxSize).isEqualTo(ImageCacheConfig.DESKTOP_MEMORY_CACHE_MAX_BYTES)
     }
 
     @Test

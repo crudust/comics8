@@ -2,7 +2,6 @@ package com.comics8.shared.ui.settings
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,7 +27,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -50,10 +48,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.comics8.core.app.SharedAppController
 import com.comics8.shared.ui.LocalPlatformUiBridge
+import com.comics8.shared.ui.components.StyledDropdownMenu
 import com.comics8.shared.ui.theme.LocalStrings
 import kotlinx.coroutines.delay
 
@@ -82,6 +82,8 @@ fun SectionTitle(title: String, icon: ImageVector) {
 @Composable
 fun SettingCard(
     modifier: Modifier = Modifier,
+    padding: Dp = 16.dp,
+    spacedBy: Dp = 0.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(
@@ -94,7 +96,8 @@ fun SettingCard(
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(padding),
+            verticalArrangement = if (spacedBy > 0.dp) Arrangement.spacedBy(spacedBy) else Arrangement.Top,
             content = content,
         )
     }
@@ -237,48 +240,35 @@ fun <T> SettingDropdownRow(
                 }
             }
 
-            MaterialTheme(
-                shapes = MaterialTheme.shapes.copy(
-                    extraSmall = RoundedCornerShape(12.dp),
-                    small = RoundedCornerShape(12.dp),
-                    medium = RoundedCornerShape(12.dp),
-                ),
+            StyledDropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
             ) {
-                DropdownMenu(
-                    expanded = expanded,
-                    onDismissRequest = { expanded = false },
-                    modifier = Modifier.border(
-                        width = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                        shape = RoundedCornerShape(12.dp),
-                    ),
-                ) {
-                    options.forEach { opt ->
-                        val isSelected = opt == selectedOption
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = optionLabel(opt),
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                options.forEach { opt ->
+                    val isSelected = opt == selectedOption
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = optionLabel(opt),
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            )
+                        },
+                        trailingIcon = if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
                                 )
-                            },
-                            trailingIcon = if (isSelected) {
-                                {
-                                    Icon(
-                                        imageVector = Icons.Default.Check,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            } else null,
-                            onClick = {
-                                onSelect(opt)
-                                expanded = false
-                            },
-                        )
-                    }
+                            }
+                        } else null,
+                        onClick = {
+                            onSelect(opt)
+                            expanded = false
+                        },
+                    )
                 }
             }
         }

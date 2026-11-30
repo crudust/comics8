@@ -17,7 +17,6 @@ internal class HistoryDownloadsCoordinator(
     private val state get() = controller._state
     private val repository get() = controller.repository
     private val sourceSettings get() = controller.sourceSettings
-    private val platform get() = controller.platform
     private val scope get() = controller.scope
 
     private var downloadCatalogJob: Job? = null
@@ -124,8 +123,8 @@ internal class HistoryDownloadsCoordinator(
                 readerLoading = true,
                 readerError = null,
                 readerImages = emptyList(),
-                viewMode = if (platform.persistGlobalReaderDefaults) controller.resolveTargetViewMode() else it.viewMode,
-                readDirection = if (platform.persistGlobalReaderDefaults) controller.globalReadDirection else it.readDirection,
+                viewMode = controller.resolveTargetViewMode(),
+                readDirection = controller.globalReadDirection,
             )
         }
         controller.browseSearch.refreshSeriesFavorited(toon)

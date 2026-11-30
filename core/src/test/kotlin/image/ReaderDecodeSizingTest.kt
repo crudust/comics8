@@ -12,6 +12,8 @@ class ReaderDecodeSizingTest {
         assertThat(ImageCacheConfig.THUMBNAIL_DISK_CACHE_TARGET_BYTES)
             .isLessThan(ImageCacheConfig.THUMBNAIL_DISK_CACHE_MAX_BYTES)
         assertThat(ImageCacheConfig.THUMBNAIL_MAX_EDGE_PX).isEqualTo(480)
+        assertThat(ImageCacheConfig.DESKTOP_MEMORY_CACHE_MAX_BYTES).isEqualTo(160L * 1024L * 1024L)
+        assertThat(ImageCacheConfig.MEMORY_CACHE_TRIM_DIVISOR).isEqualTo(4)
     }
 
     @Test

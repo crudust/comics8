@@ -108,7 +108,6 @@ class ReaderKeyDispatcherTest {
 
         assertThat(baseReader.copy(showUpdateDialog = true).isReaderKeyDispatchActive()).isFalse()
         assertThat(baseReader.copy(showPageJump = true).isReaderKeyDispatchActive()).isFalse()
-        assertThat(baseReader.copy(showRemoveSourceSheet = true).isReaderKeyDispatchActive()).isFalse()
         assertThat(baseReader.copy(sourceError = "err").isReaderKeyDispatchActive()).isFalse()
         assertThat(
             baseReader.copy(

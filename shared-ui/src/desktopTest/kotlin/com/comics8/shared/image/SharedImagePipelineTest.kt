@@ -199,4 +199,15 @@ class SharedImagePipelineTest {
         assertThat(tiledRequest.diskCachePolicy).isEqualTo(CachePolicy.ENABLED)
         assertThat(tiledRequest.memoryCachePolicy).isEqualTo(CachePolicy.ENABLED)
     }
+
+    @Test
+    fun computeAvifSampleSizeReturnsPowerOfTwoDownsampleFactor() {
+        assertThat(computeAvifSampleSize(1800, 2700, 1800, 2700)).isEqualTo(1)
+        assertThat(computeAvifSampleSize(3000, 4500, 1800, 2700)).isEqualTo(1)
+        assertThat(computeAvifSampleSize(3600, 5400, 1800, 2700)).isEqualTo(2)
+        assertThat(computeAvifSampleSize(5400, 8100, 1800, 2700)).isEqualTo(2)
+        assertThat(computeAvifSampleSize(7200, 10800, 1800, 2700)).isEqualTo(4)
+        assertThat(computeAvifSampleSize(0, 1000, 500, 500)).isEqualTo(1)
+        assertThat(computeAvifSampleSize(1000, 1000, 0, 500)).isEqualTo(1)
+    }
 }
