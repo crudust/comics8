@@ -20,9 +20,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.MenuBook
+import com.comics8.shared.ui.icons.MenuBook
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Download
+import com.comics8.shared.ui.icons.Download
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon

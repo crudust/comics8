@@ -21,9 +21,10 @@ dependencies {
     runtimeOnly(libs.skiko.windows.x64)
     runtimeOnly(libs.skiko.macos.x64)
     runtimeOnly(libs.skiko.macos.arm64)
-    // Explicit coordinates instead of the Compose Multiplatform `compose.material3` /
-    // `compose.materialIconsExtended` accessors: both are deprecated in 1.12 and the icons artifact
-    // is pinned to its final 1.7.3 release, so the versions belong in the catalog, not implicit.
+    // Explicit coordinates instead of the deprecated Compose Multiplatform `compose.material3` /
+    // `compose.materialIconsExtended` accessors. We ship `material-icons-core` plus the exact
+    // subset of extended icons in `shared-ui` (`ComicsExtendedIcons.kt`) to avoid bundling the
+    // ~37 MB `material-icons-extended` artifact.
     implementation(libs.compose.multiplatform.material3)
     implementation(libs.compose.multiplatform.icons)
 
@@ -38,13 +39,16 @@ compose.desktop {
     application {
         mainClass = "com.comics8.desktop.MainKt"
         jvmArgs += listOf(
-            "-Xms64m",
-            "-Xmx512m",
+            "-Xms32m",
+            "-Xmx256m",
             "-XX:+UseG1GC",
             "-XX:MinHeapFreeRatio=15",
             "-XX:MaxHeapFreeRatio=30",
             "-XX:G1PeriodicGCInterval=30000",
             "-XX:+ExplicitGCInvokesConcurrent",
+            "-XX:+UseStringDeduplication",
+            "-XX:ReservedCodeCacheSize=64m",
+            "-XX:CICompilerCount=2",
             "-Dskiko.gpu.resourceCacheLimit=96M",
         )
         if (System.getProperty("os.name").orEmpty().lowercase().contains("mac")) {
@@ -60,7 +64,7 @@ compose.desktop {
                 "jdk.unsupported",
             )
             packageName = "Comics8"
-            packageVersion = "1.2.66"
+            packageVersion = "1.2.67"
             description = "Comics8 Monitor Desktop"
             macOS {
                 bundleID = "com.comics8.desktop"

@@ -6,12 +6,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.filled.CloudSync
+import com.comics8.shared.ui.icons.MenuBook
+import com.comics8.shared.ui.icons.CloudSync
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Language
+import com.comics8.shared.ui.icons.Language
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Public
+import com.comics8.shared.ui.icons.Public
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton

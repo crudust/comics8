@@ -59,8 +59,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
 
     // Keep JVM flags aligned with desktop/build.gradle.kts compose.desktop.application.jvmArgs.
     static const wchar_t *JVM_ARGS =
-        L"-Xms64m -Xmx512m -XX:+UseG1GC -XX:MinHeapFreeRatio=15 -XX:MaxHeapFreeRatio=30 "
+        L"-Xms32m -Xmx256m -XX:+UseG1GC -XX:MinHeapFreeRatio=15 -XX:MaxHeapFreeRatio=30 "
         L"-XX:G1PeriodicGCInterval=30000 -XX:+ExplicitGCInvokesConcurrent "
+        L"-XX:+UseStringDeduplication -XX:ReservedCodeCacheSize=64m -XX:CICompilerCount=2 "
         L"-Dskiko.gpu.resourceCacheLimit=96M";
 
     // Build command line

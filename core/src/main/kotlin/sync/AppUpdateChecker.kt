@@ -5,18 +5,18 @@ import com.comics8.core.model.AppUpdateState
 import com.comics8.core.model.PlatformUpdateInfo
 import com.comics8.core.model.ReleaseHistoryEntry
 import com.comics8.core.model.VersionResponse
-import com.comics8.core.network.FallbackDns
-import okhttp3.OkHttpClient
+import com.comics8.core.network.SharedHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 object AppUpdateChecker {
-    private val httpClient = OkHttpClient.Builder()
-        .dns(FallbackDns)
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .build()
+    private val httpClient by lazy {
+        SharedHttpClient.newBuilder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .build()
+    }
 
     fun fetchVersionInfo(serverUrl: String = SyncConstants.DEFAULT_SERVER_URL): VersionResponse? {
         // Always discover the latest active server URL from GitHub first

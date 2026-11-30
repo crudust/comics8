@@ -22,14 +22,16 @@ object FallbackDns : Dns {
             size > MAX_CACHE_ENTRIES
     }
     private val inFlightLocks = ConcurrentHashMap<String, Any>()
-    private val dohClient = OkHttpClient.Builder()
-        .dispatcher(okhttp3.Dispatcher().apply {
-            maxRequests = 64
-            maxRequestsPerHost = 32
-        })
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
-        .build()
+    private val dohClient by lazy {
+        OkHttpClient.Builder()
+            .dispatcher(okhttp3.Dispatcher().apply {
+                maxRequests = 64
+                maxRequestsPerHost = 32
+            })
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .build()
+    }
 
     override fun lookup(hostname: String): List<InetAddress> {
         val host = hostname.trim().lowercase().removeSuffix(".")

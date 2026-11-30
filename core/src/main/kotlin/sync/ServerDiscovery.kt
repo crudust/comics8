@@ -1,15 +1,13 @@
 package com.comics8.core.sync
 
-import com.comics8.core.network.FallbackDns
-import okhttp3.OkHttpClient
+import com.comics8.core.network.SharedHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 object ServerDiscovery {
     private val httpClient by lazy {
-        OkHttpClient.Builder()
-            .dns(FallbackDns)
+        SharedHttpClient.newBuilder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(10, TimeUnit.SECONDS)
             .build()

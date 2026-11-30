@@ -1,9 +1,8 @@
 package com.comics8.desktop.data
 
-import com.comics8.core.network.FallbackDns
+import com.comics8.core.network.SharedHttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
@@ -15,11 +14,12 @@ import java.util.zip.ZipException
 import kotlin.system.exitProcess
 
 object DesktopUpdateManager {
-    private val httpClient = OkHttpClient.Builder()
-        .dns(FallbackDns)
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .build()
+    private val httpClient by lazy {
+        SharedHttpClient.newBuilder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .build()
+    }
 
 
     private val updateDir = File(System.getProperty("user.home"), ".comics8/updates").apply { mkdirs() }

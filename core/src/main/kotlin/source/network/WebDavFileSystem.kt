@@ -1,5 +1,6 @@
 package com.comics8.core.source.network
 
+import com.comics8.core.network.SharedHttpClient
 import com.comics8.core.source.FileRevision
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
@@ -26,7 +27,7 @@ import javax.xml.parsers.DocumentBuilderFactory
 
 class WebDavFileSystem(
     private val config: NetworkSourceConfig,
-    client: OkHttpClient = BASE_CLIENT,
+    client: OkHttpClient = SharedHttpClient.baseClient,
 ) : NetworkFileSystem {
     /**
      * 소스별 취소/커넥션 격리를 위해 풀과 디스패처는 인스턴스마다 따로 소유한다.
@@ -248,9 +249,6 @@ class WebDavFileSystem(
         private const val MAX_REQUESTS_PER_HOST = 8
         private const val MAX_IDLE_CONNECTIONS = 8
         private const val KEEP_ALIVE_MINUTES = 1L
-
-        /** 기본 타임아웃 템플릿. 여기 딸린 풀/디스패처는 인스턴스가 만든 것으로 교체되어 쓰이지 않는다. */
-        private val BASE_CLIENT: OkHttpClient = OkHttpClient.Builder().build()
 
         private const val PROPFIND_BODY = """<?xml version="1.0" encoding="utf-8" ?>
 <d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/><d:getetag/></d:prop></d:propfind>"""
