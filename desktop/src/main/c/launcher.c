@@ -57,12 +57,18 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         wcscpy(javawPath, L"javaw.exe");
     }
 
+    // Keep JVM flags aligned with desktop/build.gradle.kts compose.desktop.application.jvmArgs.
+    static const wchar_t *JVM_ARGS =
+        L"-Xms64m -Xmx512m -XX:+UseG1GC -XX:MinHeapFreeRatio=15 -XX:MaxHeapFreeRatio=30 "
+        L"-XX:G1PeriodicGCInterval=30000 -XX:+ExplicitGCInvokesConcurrent "
+        L"-Dskiko.gpu.resourceCacheLimit=96M";
+
     // Build command line
-    wchar_t cmdLine[MAX_PATH * 4];
+    wchar_t cmdLine[MAX_PATH * 8];
     if (pCmdLine && pCmdLine[0] != L'\0') {
-        swprintf(cmdLine, MAX_PATH * 4, L"\"%ls\" -Xmx2048m -jar \"%ls\" %ls", javawPath, jarPath, pCmdLine);
+        swprintf(cmdLine, MAX_PATH * 8, L"\"%ls\" %ls -jar \"%ls\" %ls", javawPath, JVM_ARGS, jarPath, pCmdLine);
     } else {
-        swprintf(cmdLine, MAX_PATH * 4, L"\"%ls\" -Xmx2048m -jar \"%ls\"", javawPath, jarPath);
+        swprintf(cmdLine, MAX_PATH * 8, L"\"%ls\" %ls -jar \"%ls\"", javawPath, JVM_ARGS, jarPath);
     }
 
     STARTUPINFOW si;

@@ -89,10 +89,13 @@ import com.comics8.shared.ui.PlatformUiBridge
 import com.comics8.shared.ui.SharedAppShell
 import com.comics8.shared.ui.theme.ComicsTheme
 import com.comics8.shared.ui.theme.LocalStrings
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.skia.Image
+
+private const val WINDOW_INACTIVE_TRIM_DELAY_MS = 20_000L
 
 internal class DesktopBackHandlerStack {
     private val handlers = ArrayDeque<() -> Unit>()
@@ -118,6 +121,7 @@ internal class DesktopBackHandlerStack {
 fun main(args: Array<String>) {
     System.setProperty("apple.awt.application.appearance", "system")
     System.setProperty("apple.laf.useScreenMenuBar", "true")
+    DesktopCoil.configureSkiaMemoryLimits()
     DesktopOpenFileEvents.install()
     DesktopOpenFileEvents.acceptArgs(args.toList())
 
@@ -267,18 +271,32 @@ fun main(args: Array<String>) {
                     window.toFront()
                     window.requestFocus()
                 }
+                var inactiveTrimJob: Job? = null
                 val listener = object : java.awt.event.WindowAdapter() {
+                    override fun windowActivated(e: java.awt.event.WindowEvent?) {
+                        inactiveTrimJob?.cancel()
+                        inactiveTrimJob = null
+                    }
+
                     override fun windowIconified(e: java.awt.event.WindowEvent?) {
+                        inactiveTrimJob?.cancel()
+                        inactiveTrimJob = null
                         viewModel.onAppBackgrounded()
                         DesktopCoil.trimMemory()
                     }
 
                     override fun windowDeactivated(e: java.awt.event.WindowEvent?) {
                         viewModel.onAppBackgrounded()
+                        inactiveTrimJob?.cancel()
+                        inactiveTrimJob = closeScope.launch {
+                            delay(WINDOW_INACTIVE_TRIM_DELAY_MS)
+                            DesktopCoil.trimMemory()
+                        }
                     }
                 }
                 window.addWindowListener(listener)
                 onDispose {
+                    inactiveTrimJob?.cancel()
                     DesktopOpenFileEvents.onBringToFront = null
                     window.removeWindowListener(listener)
                 }

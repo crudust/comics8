@@ -92,7 +92,7 @@ fun ReaderImage(
         val isTiled = tile != null && tile.tileCount > 1
         ImageRequest.Builder(platformContext)
             .data(effectiveUrl)
-            .readerTile(tile)
+            .readerTile(tile, sourceKey = effectiveUrl)
             .readerImageSizing(maxBitmapSize, allowDiskCache = isTiled)
             .apply {
                 if (isTiled) {

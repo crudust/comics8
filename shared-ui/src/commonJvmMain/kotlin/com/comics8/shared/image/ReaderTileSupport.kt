@@ -31,6 +31,9 @@ fun Options.maxTileWidthPx(): Int {
 /** Marks a request as one vertical slice of [ImageTile] instead of the whole page image. */
 val ReaderTileKey: Extras.Key<ImageTile?> = Extras.Key(null)
 
+/** Canonical source URL/key shared by sibling slices of the same strip image. */
+val ReaderTileSourceKey: Extras.Key<String?> = Extras.Key(null)
+
 internal const val READER_TILE_IDENTITY_MARKER = "#tile/"
 
 /**
@@ -41,8 +44,16 @@ fun readerTileIdentity(url: String, tile: ImageTile?): String =
     if (tile == null || tile.tileCount <= 1) url else "$url$READER_TILE_IDENTITY_MARKER${tile.tileIndex}/${tile.tileCount}"
 
 /** Attaches the slice to render so platform tile decoders decode only that region. */
-fun ImageRequest.Builder.readerTile(tile: ImageTile?): ImageRequest.Builder = apply {
-    if (tile != null && tile.tileCount > 1) extras[ReaderTileKey] = tile
+fun ImageRequest.Builder.readerTile(
+    tile: ImageTile?,
+    sourceKey: String? = null,
+): ImageRequest.Builder = apply {
+    if (tile != null && tile.tileCount > 1) {
+        extras[ReaderTileKey] = tile
+        if (!sourceKey.isNullOrBlank()) {
+            extras[ReaderTileSourceKey] = sourceKey
+        }
+    }
 }
 
 /**

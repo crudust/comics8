@@ -22,8 +22,12 @@ import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
+import org.jetbrains.skia.Paint
+import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Surface
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicInteger
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -119,10 +123,81 @@ class SharedImagePipelineTest {
             assertThat(res0.image).isInstanceOf(BitmapImage::class.java)
             assertThat(res0.image.shareable).isTrue()
 
+            val tile3 = ImageTile(imageIndex = 0, tileIndex = 3, tileCount = 4)
+            val request3 = coil3.request.ImageRequest.Builder(PlatformContext.INSTANCE)
+                .data(url)
+                .memoryCacheKey(readerTileIdentity(url, tile3))
+                .readerTile(tile3, sourceKey = url)
+                .readerImageSizing(Size(1800, 16384))
+                .build()
+            val res3 = loader.execute(request3) as SuccessResult
+            assertThat(res3.image.width).isEqualTo(100)
+            assertThat(res3.image.height).isEqualTo(250)
+
             val cached = loader.execute(request) as SuccessResult
             assertThat(cached.dataSource).isEqualTo(DataSource.MEMORY_CACHE)
         } finally {
+            SkiaTileSourceCache.clear()
             loader.shutdown()
+        }
+    }
+
+    @Test
+    fun skiaTileSourceCacheReusesDecodedSourceAndClearsCleanly() = runBlocking {
+        SkiaTileSourceCache.clear()
+        val surface = Surface.makeRasterN32Premul(20, 40)
+        surface.canvas.drawRect(Rect.makeLTRB(0f, 0f, 20f, 20f), Paint().apply { color = 0xFFFF0000.toInt() })
+        surface.canvas.drawRect(Rect.makeLTRB(0f, 20f, 20f, 40f), Paint().apply { color = 0xFF0000FF.toInt() })
+        val snapshot = surface.makeImageSnapshot()
+        val pngBytes = snapshot.encodeToData(EncodedImageFormat.PNG, 100)!!.bytes
+        snapshot.close()
+        surface.close()
+
+        val decodeCalls = AtomicInteger(0)
+        val key = "test://strip-${System.nanoTime()}"
+        try {
+            val h1 = SkiaTileSourceCache.withDecodedSource(
+                key = key,
+                forceRefresh = false,
+                decode = {
+                    decodeCalls.incrementAndGet()
+                    Image.makeFromEncoded(pngBytes)
+                },
+            ) { it.height }
+            val h2 = SkiaTileSourceCache.withDecodedSource(
+                key = key,
+                forceRefresh = false,
+                decode = {
+                    decodeCalls.incrementAndGet()
+                    Image.makeFromEncoded(pngBytes)
+                },
+            ) { it.height }
+            assertThat(h1).isEqualTo(40)
+            assertThat(h2).isEqualTo(40)
+            assertThat(decodeCalls.get()).isEqualTo(1)
+
+            SkiaTileSourceCache.clear()
+            SkiaTileSourceCache.withDecodedSource(
+                key = key,
+                forceRefresh = false,
+                decode = {
+                    decodeCalls.incrementAndGet()
+                    Image.makeFromEncoded(pngBytes)
+                },
+            ) { it.width }
+            assertThat(decodeCalls.get()).isEqualTo(2)
+
+            SkiaTileSourceCache.withDecodedSource(
+                key = key,
+                forceRefresh = true,
+                decode = {
+                    decodeCalls.incrementAndGet()
+                    Image.makeFromEncoded(pngBytes)
+                },
+            ) { it.width }
+            assertThat(decodeCalls.get()).isEqualTo(3)
+        } finally {
+            SkiaTileSourceCache.clear()
         }
     }
 

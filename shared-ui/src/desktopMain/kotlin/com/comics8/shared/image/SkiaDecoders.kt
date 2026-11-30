@@ -6,6 +6,7 @@ import coil3.decode.DecodeResult
 import coil3.decode.Decoder
 import coil3.decode.ImageSource
 import coil3.fetch.SourceFetchResult
+import coil3.request.CachePolicy
 import coil3.request.Options
 import com.comics8.core.image.AvifDecoder
 import com.comics8.core.image.DecodedAvifBuffer
@@ -14,7 +15,10 @@ import com.comics8.core.model.ReaderTiles
 import com.comics8.core.source.local.ThumbEncoder
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.EncodedImageFormat
@@ -24,6 +28,9 @@ import org.jetbrains.skia.Rect
 import org.jetbrains.skia.SamplingMode
 import org.jetbrains.skia.Surface
 import java.nio.IntBuffer
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
 object SkiaThumbEncoder : ThumbEncoder {
@@ -110,6 +117,240 @@ private fun argbToRgba(
     return rgba
 }
 
+/**
+ * Renders [srcRect] from [src] directly into a single immutable [Bitmap] backed by a Skia [Canvas],
+ * avoiding the intermediate raster [Surface] and snapshot copy.
+ */
+private fun renderScaledSliceBitmap(
+    src: Image,
+    srcRect: Rect,
+    targetWidth: Int,
+    targetHeight: Int,
+): Bitmap {
+    val bitmap = Bitmap().apply {
+        allocPixels(ImageInfo.makeN32Premul(targetWidth, targetHeight))
+    }
+    try {
+        Canvas(bitmap).use { canvas ->
+            canvas.clear(0xFFFFFFFF.toInt())
+            canvas.drawImageRect(
+                src,
+                srcRect,
+                Rect.makeWH(targetWidth.toFloat(), targetHeight.toFloat()),
+                SamplingMode.LINEAR,
+                null,
+                true,
+            )
+        }
+        bitmap.setImmutable()
+        return bitmap
+    } catch (t: Throwable) {
+        bitmap.close()
+        throw t
+    }
+}
+
+/**
+ * Short-lived, reference-counted cache for decoded strip source [Image]s shared across sibling
+ * slices of the same tall webtoon image on Desktop.
+ *
+ * Avoids repeating full-image decodes (and transient native `Malloc Large` spikes) for every tile
+ * slice while deterministically calling `Image.close()` after a short idle TTL or on memory trim.
+ */
+object SkiaTileSourceCache {
+    private const val MAX_ENTRIES = 1
+    private const val IDLE_TTL_MS = 4_000L
+    private const val MAX_SHARED_RASTER_BYTES = 64L * 1024L * 1024L
+
+    private class Entry(
+        val key: String,
+        val image: Image,
+        var refCount: Int = 1,
+        var evicted: Boolean = false,
+        var lastUsedAtNanos: Long = System.nanoTime(),
+    )
+
+    private val lock = Any()
+    private val entries = LinkedHashMap<String, Entry>(4, 0.75f, true)
+    private val keyLocks = Array(8) { Mutex() }
+    private val scheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "comics8-skia-tile-cache-ttl").apply { isDaemon = true }
+    }
+    private var scheduledExpiry: ScheduledFuture<*>? = null
+
+    suspend fun <T> withDecodedSource(
+        key: String?,
+        forceRefresh: Boolean,
+        decode: suspend () -> Image,
+        block: (Image) -> T,
+    ): T {
+        if (key.isNullOrBlank()) {
+            return decode().use(block)
+        }
+
+        if (forceRefresh) {
+            evictKey(key)
+        } else {
+            acquireIfPresent(key)?.let { entry ->
+                return try {
+                    block(entry.image)
+                } finally {
+                    release(entry)
+                }
+            }
+        }
+
+        val mutex = keyLocks[(key.hashCode() and Int.MAX_VALUE) % keyLocks.size]
+        val entry = mutex.withLock {
+            if (!forceRefresh) {
+                acquireIfPresent(key)?.let { return@withLock it }
+            }
+            val decoded = decode()
+            val prepared = prepareForSharedReads(decoded)
+            insertAndAcquire(key, prepared)
+        }
+        return try {
+            block(entry.image)
+        } finally {
+            release(entry)
+        }
+    }
+
+    fun clear() {
+        val toClose = ArrayList<Image>()
+        synchronized(lock) {
+            scheduledExpiry?.cancel(false)
+            scheduledExpiry = null
+            for (entry in entries.values) {
+                entry.evicted = true
+                if (entry.refCount == 0) {
+                    toClose += entry.image
+                }
+            }
+            entries.clear()
+        }
+        toClose.forEach { runCatching { it.close() } }
+    }
+
+    private fun prepareForSharedReads(src: Image): Image {
+        val estimatedBytes = src.width.toLong() * src.height.toLong() * 4L
+        if (estimatedBytes <= 0L || estimatedBytes > MAX_SHARED_RASTER_BYTES) return src
+        return try {
+            Bitmap.makeFromImage(src).use { bmp ->
+                bmp.setImmutable()
+                Image.makeFromBitmap(bmp)
+            }.also { src.close() }
+        } catch (_: Throwable) {
+            src
+        }
+    }
+
+    private fun acquireIfPresent(key: String): Entry? {
+        val toClose = ArrayList<Image>()
+        val result = synchronized(lock) {
+            val now = System.nanoTime()
+            collectExpiredLocked(now, toClose)
+            val entry = entries[key]
+            if (entry != null) {
+                entry.refCount++
+                entry.lastUsedAtNanos = now
+                scheduleExpiryLocked(IDLE_TTL_MS)
+            }
+            entry
+        }
+        toClose.forEach { runCatching { it.close() } }
+        return result
+    }
+
+    private fun insertAndAcquire(key: String, image: Image): Entry {
+        val toClose = ArrayList<Image>()
+        val entry = synchronized(lock) {
+            val now = System.nanoTime()
+            collectExpiredLocked(now, toClose)
+            entries.remove(key)?.let { previous ->
+                previous.evicted = true
+                if (previous.refCount == 0) toClose += previous.image
+            }
+            while (entries.size >= MAX_ENTRIES) {
+                val oldestKey = entries.entries.first().key
+                val removed = entries.remove(oldestKey) ?: break
+                removed.evicted = true
+                if (removed.refCount == 0) toClose += removed.image
+            }
+            val created = Entry(key = key, image = image, refCount = 1, lastUsedAtNanos = now)
+            entries[key] = created
+            scheduleExpiryLocked(IDLE_TTL_MS)
+            created
+        }
+        toClose.forEach { runCatching { it.close() } }
+        return entry
+    }
+
+    private fun release(entry: Entry) {
+        val shouldClose = synchronized(lock) {
+            entry.refCount = (entry.refCount - 1).coerceAtLeast(0)
+            entry.lastUsedAtNanos = System.nanoTime()
+            if (entry.evicted && entry.refCount == 0) {
+                true
+            } else {
+                if (entries.isNotEmpty()) {
+                    scheduleExpiryLocked(IDLE_TTL_MS)
+                }
+                false
+            }
+        }
+        if (shouldClose) {
+            runCatching { entry.image.close() }
+        }
+    }
+
+    private fun evictKey(key: String) {
+        val toClose = synchronized(lock) {
+            val removed = entries.remove(key) ?: return
+            removed.evicted = true
+            if (removed.refCount == 0) removed.image else null
+        }
+        toClose?.let { runCatching { it.close() } }
+    }
+
+    private fun evictExpired() {
+        val toClose = ArrayList<Image>()
+        synchronized(lock) {
+            val now = System.nanoTime()
+            collectExpiredLocked(now, toClose)
+            if (entries.isNotEmpty()) {
+                val ttlNanos = TimeUnit.MILLISECONDS.toNanos(IDLE_TTL_MS)
+                val nextDelayMs = entries.values.minOf { entry ->
+                    val remainingNanos = (entry.lastUsedAtNanos + ttlNanos) - now
+                    TimeUnit.NANOSECONDS.toMillis(remainingNanos).coerceAtLeast(100L)
+                }
+                scheduleExpiryLocked(nextDelayMs)
+            } else {
+                scheduledExpiry = null
+            }
+        }
+        toClose.forEach { runCatching { it.close() } }
+    }
+
+    private fun collectExpiredLocked(now: Long, toClose: MutableList<Image>) {
+        val ttlNanos = TimeUnit.MILLISECONDS.toNanos(IDLE_TTL_MS)
+        val iterator = entries.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next().value
+            if (entry.refCount == 0 && (now - entry.lastUsedAtNanos) >= ttlNanos) {
+                iterator.remove()
+                entry.evicted = true
+                toClose += entry.image
+            }
+        }
+    }
+
+    private fun scheduleExpiryLocked(delayMs: Long) {
+        scheduledExpiry?.cancel(false)
+        scheduledExpiry = scheduler.schedule(::evictExpired, delayMs, TimeUnit.MILLISECONDS)
+    }
+}
+
 class SkiaAvifCoilDecoder(
     private val source: ImageSource,
     private val options: Options,
@@ -138,20 +379,12 @@ class SkiaAvifCoilDecoder(
             }
         } else {
             decodedAvifToSkiaImage(decoded, sample = inSampleSize).use { src ->
-                Surface.makeRasterN32Premul(targetW, targetH).use { surface ->
-                    surface.canvas.clear(0xFFFFFFFF.toInt())
-                    surface.canvas.drawImageRect(
-                        src,
-                        Rect.makeWH(src.width.toFloat(), src.height.toFloat()),
-                        Rect.makeWH(targetW.toFloat(), targetH.toFloat()),
-                        SamplingMode.LINEAR,
-                        null,
-                        true,
-                    )
-                    surface.makeImageSnapshot().use { snapshot ->
-                        Bitmap.makeFromImage(snapshot).apply { setImmutable() }
-                    }
-                }
+                renderScaledSliceBitmap(
+                    src = src,
+                    srcRect = Rect.makeWH(src.width.toFloat(), src.height.toFloat()),
+                    targetWidth = targetW,
+                    targetHeight = targetH,
+                )
             }
         }
         return DecodeResult(
@@ -187,13 +420,22 @@ class SkiaReaderTileDecoder(
 ) : Decoder {
     override suspend fun decode(): DecodeResult {
         currentCoroutineContext().ensureActive()
-        val bytes = source.source().use { it.readByteArray() }
-        val src = try {
-            Image.makeFromEncoded(bytes)
-        } catch (_: Throwable) {
-            AvifDecoder.decodeBufferCancellable(bytes)?.let { decodedAvifToSkiaImage(it) }
-        } ?: error("Failed to decode image slice")
-        return src.use {
+        val cacheKey = options.extras[ReaderTileSourceKey] ?: source.fileOrNull()?.toString()
+        val forceRefresh = options.diskCachePolicy == CachePolicy.WRITE_ONLY ||
+            options.memoryCachePolicy == CachePolicy.WRITE_ONLY
+        return SkiaTileSourceCache.withDecodedSource(
+            key = cacheKey,
+            forceRefresh = forceRefresh,
+            decode = {
+                currentCoroutineContext().ensureActive()
+                val bytes = source.source().use { it.readByteArray() }
+                try {
+                    Image.makeFromEncoded(bytes)
+                } catch (_: Throwable) {
+                    AvifDecoder.decodeBufferCancellable(bytes)?.let { decodedAvifToSkiaImage(it) }
+                } ?: error("Failed to decode image slice")
+            },
+        ) { src ->
             val sourceWidth = src.width.coerceAtLeast(1)
             val sourceHeight = src.height.coerceAtLeast(1)
             val rows = ReaderTiles.sourceRowRange(tile.tileIndex, tile.tileCount, sourceHeight)
@@ -212,20 +454,12 @@ class SkiaReaderTileDecoder(
             val targetWidth = (sourceWidth * scale).roundToInt().coerceAtLeast(1)
             val targetHeight = (rowCount * scale).roundToInt().coerceAtLeast(1)
 
-            val bitmap = Surface.makeRasterN32Premul(targetWidth, targetHeight).use { surface ->
-                surface.canvas.clear(0xFFFFFFFF.toInt())
-                surface.canvas.drawImageRect(
-                    src,
-                    Rect.makeLTRB(0f, rows.first.toFloat(), sourceWidth.toFloat(), (rows.last + 1).toFloat()),
-                    Rect.makeWH(targetWidth.toFloat(), targetHeight.toFloat()),
-                    SamplingMode.LINEAR,
-                    null,
-                    true,
-                )
-                surface.makeImageSnapshot().use { snapshot ->
-                    Bitmap.makeFromImage(snapshot).apply { setImmutable() }
-                }
-            }
+            val bitmap = renderScaledSliceBitmap(
+                src = src,
+                srcRect = Rect.makeLTRB(0f, rows.first.toFloat(), sourceWidth.toFloat(), (rows.last + 1).toFloat()),
+                targetWidth = targetWidth,
+                targetHeight = targetHeight,
+            )
             DecodeResult(
                 image = bitmap.asImage(shareable = true),
                 isSampled = scale < 1.0f,

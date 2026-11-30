@@ -44,6 +44,8 @@ compose.desktop {
             "-XX:MinHeapFreeRatio=15",
             "-XX:MaxHeapFreeRatio=30",
             "-XX:G1PeriodicGCInterval=30000",
+            "-XX:+ExplicitGCInvokesConcurrent",
+            "-Dskiko.gpu.resourceCacheLimit=96M",
         )
         if (System.getProperty("os.name").orEmpty().lowercase().contains("mac")) {
             jvmArgs += "--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED"
@@ -58,7 +60,7 @@ compose.desktop {
                 "jdk.unsupported",
             )
             packageName = "Comics8"
-            packageVersion = "1.2.65"
+            packageVersion = "1.2.66"
             description = "Comics8 Monitor Desktop"
             macOS {
                 bundleID = "com.comics8.desktop"

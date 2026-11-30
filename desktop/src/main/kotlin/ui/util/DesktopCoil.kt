@@ -12,14 +12,30 @@ import com.comics8.shared.image.ReaderCropRectCache
 import com.comics8.shared.image.SkiaAvifCoilDecoder
 import com.comics8.shared.image.SkiaReaderTileDecoder
 import com.comics8.shared.image.SkiaThumbEncoder
+import com.comics8.shared.image.SkiaTileSourceCache
 import com.comics8.shared.image.buildComicsImageLoader
 import okhttp3.OkHttpClient
+import org.jetbrains.skia.Graphics
 import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 object DesktopCoil {
+    private const val SKIKO_GPU_CACHE_LIMIT_KEY = "skiko.gpu.resourceCacheLimit"
+    private const val GC_DELAY_MS = 300L
+    private const val GC_COOLDOWN_MS = 5_000L
+
     private val cacheRoot = File(System.getProperty("user.home"), ".comics8/cache")
     private val singletonRegistered = AtomicBoolean(false)
+    private val lastGcAtNanos = AtomicLong(0L)
+    private val gcLock = Any()
+    private val gcScheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "comics8-native-memory-reclaim").apply { isDaemon = true }
+    }
+    private var pendingGc: ScheduledFuture<*>? = null
 
     val coverThumbs = CoverThumbCache(
         File(System.getProperty("user.home"), ".comics8/thumbs"),
@@ -35,6 +51,23 @@ object DesktopCoil {
 
     @Volatile
     private var imageLoader: ImageLoader? = null
+
+    /**
+     * Applies default Skia GPU and CPU resource cache caps when not already overridden by JVM
+     * launch arguments. Must be invoked before Compose initializes Skiko so
+     * `skiko.gpu.resourceCacheLimit` takes effect.
+     */
+    fun configureSkiaMemoryLimits() {
+        if (System.getProperty(SKIKO_GPU_CACHE_LIMIT_KEY).isNullOrBlank()) {
+            System.setProperty(
+                SKIKO_GPU_CACHE_LIMIT_KEY,
+                ImageCacheConfig.DESKTOP_SKIA_GPU_RESOURCE_CACHE_LIMIT_PROP,
+            )
+        }
+        runCatching {
+            Graphics.resourceCacheTotalLimit = ImageCacheConfig.DESKTOP_SKIA_CPU_RESOURCE_CACHE_MAX_BYTES
+        }
+    }
 
     fun createImageLoader(
         httpClient: OkHttpClient,
@@ -73,11 +106,15 @@ object DesktopCoil {
     fun clearMemory() {
         memoryCache.clear()
         ReaderCropRectCache.clear()
+        SkiaTileSourceCache.clear()
+        purgeSkiaAndScheduleGc()
     }
 
     fun trimMemory() {
         memoryCache.trimToSize(memoryCache.maxSize / ImageCacheConfig.MEMORY_CACHE_TRIM_DIVISOR)
         ReaderCropRectCache.clear()
+        SkiaTileSourceCache.clear()
+        purgeSkiaAndScheduleGc()
     }
 
     fun clearFailures() {
@@ -85,9 +122,35 @@ object DesktopCoil {
     }
 
     fun close() {
+        synchronized(gcLock) {
+            pendingGc?.cancel(false)
+            pendingGc = null
+        }
         memoryCache.clear()
         ReaderCropRectCache.clear()
+        SkiaTileSourceCache.clear()
+        runCatching { Graphics.purgeAllCaches() }
         imageLoader?.shutdown()
         imageLoader = null
+    }
+
+    private fun purgeSkiaAndScheduleGc() {
+        runCatching { Graphics.purgeAllCaches() }
+        val now = System.nanoTime()
+        val last = lastGcAtNanos.get()
+        if (last != 0L && (now - last) < TimeUnit.MILLISECONDS.toNanos(GC_COOLDOWN_MS)) {
+            return
+        }
+        synchronized(gcLock) {
+            pendingGc?.cancel(false)
+            pendingGc = gcScheduler.schedule(
+                {
+                    lastGcAtNanos.set(System.nanoTime())
+                    System.gc()
+                },
+                GC_DELAY_MS,
+                TimeUnit.MILLISECONDS,
+            )
+        }
     }
 }

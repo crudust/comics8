@@ -72,6 +72,27 @@ class DesktopImageCacheTest {
     }
 
     @Test
+    fun configureSkiaMemoryLimitsSetsDefaultAndPreservesExplicitOverride() {
+        val key = "skiko.gpu.resourceCacheLimit"
+        val previous = System.getProperty(key)
+        try {
+            System.clearProperty(key)
+            DesktopCoil.configureSkiaMemoryLimits()
+            assertThat(System.getProperty(key)).isEqualTo(ImageCacheConfig.DESKTOP_SKIA_GPU_RESOURCE_CACHE_LIMIT_PROP)
+
+            System.setProperty(key, "64M")
+            DesktopCoil.configureSkiaMemoryLimits()
+            assertThat(System.getProperty(key)).isEqualTo("64M")
+        } finally {
+            if (previous == null) {
+                System.clearProperty(key)
+            } else {
+                System.setProperty(key, previous)
+            }
+        }
+    }
+
+    @Test
     fun loadsLocalFileUrlWithColonInPath() = runBlocking {
         val root = createTempDirectory("desk-img").toFile()
         root.deleteOnExit()
