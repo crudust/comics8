@@ -49,7 +49,7 @@ compose.desktop {
             "-XX:+UseStringDeduplication",
             "-XX:ReservedCodeCacheSize=64m",
             "-XX:CICompilerCount=2",
-            "-Dskiko.gpu.resourceCacheLimit=96M",
+            "-Dskiko.gpu.resourceCacheLimit=32M",
         )
         if (System.getProperty("os.name").orEmpty().lowercase().contains("mac")) {
             jvmArgs += "--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED"
@@ -64,12 +64,25 @@ compose.desktop {
                 "jdk.unsupported",
             )
             packageName = "Comics8"
-            packageVersion = "1.2.67"
+            packageVersion = "1.2.68"
             description = "Comics8 Monitor Desktop"
             macOS {
                 bundleID = "com.comics8.desktop"
                 dockName = "Comics8"
                 iconFile.set(project.file("src/main/resources/icon.icns"))
+                // macOS malloc keeps freed large blocks cached, which pinned ~100MB+ of footprint after the
+                // reader closed. Disable that cache so decode buffers return to the OS immediately.
+                infoPlist {
+                    extraKeysRawXml = """
+                        <key>LSEnvironment</key>
+                        <dict>
+                            <key>MallocLargeCache</key>
+                            <string>0</string>
+                            <key>MallocLargeCacheThreshold</key>
+                            <string>0</string>
+                        </dict>
+                    """.trimIndent()
+                }
                 fileAssociation("application/zip", "zip", "ZIP comic archive")
                 fileAssociation("application/vnd.comicbook+zip", "cbz", "Comic Book ZIP archive")
                 fileAssociation("application/vnd.rar", "rar", "RAR comic archive")

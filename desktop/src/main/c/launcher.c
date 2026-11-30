@@ -62,7 +62,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         L"-Xms32m -Xmx256m -XX:+UseG1GC -XX:MinHeapFreeRatio=15 -XX:MaxHeapFreeRatio=30 "
         L"-XX:G1PeriodicGCInterval=30000 -XX:+ExplicitGCInvokesConcurrent "
         L"-XX:+UseStringDeduplication -XX:ReservedCodeCacheSize=64m -XX:CICompilerCount=2 "
-        L"-Dskiko.gpu.resourceCacheLimit=96M";
+        L"-Dskiko.gpu.resourceCacheLimit=32M";
 
     // Build command line
     wchar_t cmdLine[MAX_PATH * 8];
