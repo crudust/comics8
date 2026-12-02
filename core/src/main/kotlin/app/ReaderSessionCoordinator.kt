@@ -80,6 +80,7 @@ internal class ReaderSessionCoordinator(
         pageDwellSyncJob?.cancel()
         pageDwellSyncJob = null
         controller.browseSearch.cancelEpisodeJob()
+        controller.browseSearch.cancelEpisodeCountSync()
         val current = state.value
         if (current.screen == AppScreen.Reader && current.currentEpisode?.wrId != episode.wrId) {
             platform.trimImageMemory()
@@ -201,6 +202,7 @@ internal class ReaderSessionCoordinator(
         resolveImages: suspend () -> List<String>,
     ) {
         val current = state.value
+        controller.browseSearch.cancelEpisodeCountSync()
         if (current.screen == AppScreen.Reader && current.currentEpisode?.wrId != episode.wrId) {
             platform.trimImageMemory()
         }

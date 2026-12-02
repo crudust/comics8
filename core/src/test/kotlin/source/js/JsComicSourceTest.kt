@@ -1,14 +1,21 @@
 package com.comics8.core.source.js
 
+import com.comics8.core.model.EpisodeItem
+import com.comics8.core.model.ToonItem
 import com.comics8.core.source.FetchSpec
 import com.comics8.core.source.HostApi
 import com.comics8.core.source.HttpResult
 import com.comics8.core.source.RequestPolicy
 import com.comics8.core.source.SearchQuery
+import com.comics8.core.source.SourceConfig
 import com.comics8.core.source.SourceHttp
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class JsComicSourceTest {
     @Test
@@ -64,11 +71,97 @@ class JsComicSourceTest {
         }
     }
 
-    private fun loadHello(): JsComicSource {
-        val engine = JsEngine()
-        val handle = engine.load(JsTestResources.read("js/hello.js"), "hello.js")
-        return JsComicSource(engine, handle)
+    @Test
+    fun backgroundEpisodesLaneDoesNotBlockForegroundResolveImagesOrHooks() = runBlocking {
+        val script = """
+            var source = {
+              id: "lane-test",
+              displayName: "LaneTest",
+              apiLevel: 1,
+              origin: "https://lane.test",
+              loadListing: function () { return { items: [], pageInfo: { currentPage: 1, lastPage: 1 } }; },
+              loadEpisodes: function () {
+                var data = host.json(host.fetchText({ url: "https://lane.test/episodes" }));
+                return { items: data.episodes, pageInfo: { currentPage: 1, lastPage: 1 } };
+              },
+              resolveImages: function () {
+                return host.json(host.fetchText({ url: "https://lane.test/images" }));
+              },
+              imageReferer: function () { return "https://lane.test/"; },
+              imageFallbacks: function (url) { return [url + "?fb=1"]; }
+            };
+        """.trimIndent()
+        val source = JsComicSource.fromScript(script, "lane.js")
+        val bgEntered = CountDownLatch(1)
+        val releaseBg = CountDownLatch(1)
+        val blockingHttp = object : SourceHttp {
+            override fun fetch(spec: FetchSpec): HttpResult {
+                if (spec.url.contains("/episodes")) {
+                    bgEntered.countDown()
+                    releaseBg.await(5, TimeUnit.SECONDS)
+                    return HttpResult(200, emptyMap(), """{"episodes":[{"wrId":"ep1","title":"Ep1","href":"/ep/1"}]}""".toByteArray())
+                }
+                if (spec.url.contains("/images")) {
+                    return HttpResult(200, emptyMap(), """["https://lane.test/img/99.jpg"]""".toByteArray())
+                }
+                error("unexpected url ${spec.url}")
+            }
+
+            override fun fetchText(spec: FetchSpec): String = fetch(spec).body.toString(Charsets.UTF_8)
+            override fun isAccessible(url: String, policy: RequestPolicy): Boolean = true
+        }
+        val item = ToonItem(id = "1", title = "One", thumbUrl = "", href = "https://lane.test/series/1", sourceId = "lane-test")
+        val ep = EpisodeItem(wrId = "1", title = "Ep1", date = null, thumbUrl = null, href = "https://lane.test/ep/1")
+
+        val bgJob = async(Dispatchers.IO) {
+            source.loadEpisodesBackground(item, 1, blockingHttp)
+        }
+        assertThat(bgEntered.await(3, TimeUnit.SECONDS)).isTrue()
+
+        // While background lane is blocked on HTTP, foreground resolveImages and sync hooks complete immediately.
+        val images = source.resolveImages(ep, item, blockingHttp)
+        assertThat(images).containsExactly("https://lane.test/img/99.jpg")
+        assertThat(source.imageReferer("https://lane.test/img/99.jpg")).isEqualTo("https://lane.test/")
+        assertThat(source.imageFallbacks("https://lane.test/img/99.jpg")).containsExactly("https://lane.test/img/99.jpg?fb=1")
+
+        releaseBg.countDown()
+        assertThat(bgJob.await().items).hasSize(1)
     }
+
+    @Test
+    fun applyConfigPropagatesToLazyBackgroundAndHookLanes() = runBlocking {
+        val script = """
+            var activeLang = "default";
+            var source = {
+              id: "cfg-test",
+              displayName: "CfgTest",
+              apiLevel: 1,
+              origin: "https://cfg.test",
+              loadListing: function () { return { items: [], pageInfo: { currentPage: 1, lastPage: 1 } }; },
+              loadEpisodes: function () { return { items: [{ wrId: activeLang, title: activeLang, href: "/ep" }], pageInfo: { currentPage: 1, lastPage: 1 } }; },
+              resolveImages: function () { return ["https://cfg.test/" + activeLang + ".jpg"]; },
+              imageReferer: function () { return "https://cfg.test/" + activeLang; },
+              applyConfig: function (cfg) { activeLang = cfg.language || "default"; }
+            };
+        """.trimIndent()
+        val source = JsComicSource.fromScript(script, "cfg.js")
+        val dummyHttp = MapHttp(emptyMap())
+        val item = ToonItem(id = "1", title = "One", thumbUrl = "", href = "https://cfg.test/1", sourceId = "cfg-test")
+
+        source.applyConfig(SourceConfig(language = "korean"))
+        val bgPage = source.loadEpisodesBackground(item, 1, dummyHttp)
+        assertThat(bgPage.items.first().wrId).isEqualTo("korean")
+        assertThat(source.imageReferer("https://cfg.test/a.jpg")).isEqualTo("https://cfg.test/korean")
+
+        // Subsequent applyConfig updates already-initialized lanes and invalidates URL caches.
+        source.applyConfig(SourceConfig(language = "english"))
+        val bgPage2 = source.loadEpisodesBackground(item, 1, dummyHttp)
+        assertThat(bgPage2.items.first().wrId).isEqualTo("english")
+        assertThat(source.imageReferer("https://cfg.test/a.jpg")).isEqualTo("https://cfg.test/english")
+    }
+
+    private fun loadHello(): JsComicSource =
+        JsComicSource.fromScript(JsTestResources.read("js/hello.js"), "hello.js")
 }
 
 internal class MapHttp(

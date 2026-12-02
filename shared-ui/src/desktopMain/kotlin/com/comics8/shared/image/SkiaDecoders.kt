@@ -37,7 +37,7 @@ import kotlin.math.roundToInt
 object SkiaThumbEncoder : ThumbEncoder {
     override fun webp(bytes: ByteArray, longEdgePx: Int, quality: Int): ByteArray {
         val q = quality.coerceIn(1, 100)
-        val src = decodeToSkiaImage(bytes) ?: error("decode failed")
+        val src = decodeToSkiaImage(bytes, maxLongEdgePx = longEdgePx) ?: error("decode failed")
         src.use {
             val w = src.width.coerceAtLeast(1)
             val h = src.height.coerceAtLeast(1)
@@ -72,18 +72,19 @@ object SkiaThumbEncoder : ThumbEncoder {
 
 private const val AVIF_STRIP_ROWS = 32
 
-fun decodeToSkiaImage(bytes: ByteArray): Image? =
+fun decodeToSkiaImage(bytes: ByteArray, maxLongEdgePx: Int? = null): Image? =
     try {
         Image.makeFromEncoded(bytes)
     } catch (t: Throwable) {
         if (t.isOutOfMemoryFailure() || t is VirtualMachineError) throw t
-        decodeAvifToSkiaImage(bytes)
+        decodeAvifToSkiaImage(bytes, maxLongEdgePx = maxLongEdgePx)
     }
 
-fun decodeAvifToSkiaImage(bytes: ByteArray): Image? =
-    AvifDecoder.decodeBuffer(bytes)?.let { decoded ->
-        writeAvifToSkiaBitmap(decoded).use { Image.makeFromBitmap(it) }
-    }
+fun decodeAvifToSkiaImage(bytes: ByteArray, maxLongEdgePx: Int? = null): Image? =
+    MacNativeAvifDecoder.decodeImage(bytes, maxLongEdgePx = maxLongEdgePx)
+        ?: AvifDecoder.decodeBuffer(bytes)?.let { decoded ->
+            writeAvifToSkiaBitmap(decoded).use { Image.makeFromBitmap(it) }
+        }
 
 /**
  * Streams AVIF ARGB pixels into a single native N32-premul Skia [Bitmap] in [AVIF_STRIP_ROWS]-row
@@ -384,6 +385,7 @@ class SkiaAvifCoilDecoder(
     override suspend fun decode(): DecodeResult {
         currentCoroutineContext().ensureActive()
         val bytes = source.source().use { it.readByteArray() }
+        MacNativeAvifDecoder.decodeBitmap(bytes, options)?.let { return it }
         return AvifDecoder.withDecodedBuffer(bytes) { decoded ->
             val (targetW, targetH) = computeTargetBitmapSize(decoded.width, decoded.height, options)
             val inSampleSize = computeAvifSampleSize(decoded.width, decoded.height, targetW, targetH)
@@ -452,9 +454,10 @@ class SkiaReaderTileDecoder(
                     if (t is CancellationException || t.isOutOfMemoryFailure() || t is VirtualMachineError) {
                         throw t
                     }
-                    AvifDecoder.withDecodedBuffer(bytes) { decoded ->
-                        writeAvifToSkiaBitmap(decoded).use { Image.makeFromBitmap(it) }
-                    }
+                    MacNativeAvifDecoder.decodeImage(bytes)
+                        ?: AvifDecoder.withDecodedBuffer(bytes) { decoded ->
+                            writeAvifToSkiaBitmap(decoded).use { Image.makeFromBitmap(it) }
+                        }
                 } ?: error("Failed to decode image slice")
             },
         ) { src ->

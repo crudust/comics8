@@ -29,14 +29,19 @@ import com.comics8.core.sync.BaseSyncManager
 import com.comics8.core.sync.StoreSyncStorageAdapter
 import com.comics8.core.sync.SyncConstants
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -412,6 +417,55 @@ class SharedAppControllerTest {
 
         controller.closeReader()
         assertThat(trimImageMemoryCalls).isEqualTo(4)
+    }
+
+    @Test
+    fun enteringReaderCancelsInFlightEpisodeCountSync() = runBlocking {
+        val bgStarted = CountDownLatch(1)
+        val bgCancelled = CompletableDeferred<Boolean>()
+        val slowSource = object : ComicSource {
+            override val id = "slow-sync"
+            override val displayName = "Slow Sync"
+            override val origin = "https://slow.example"
+            override val catalogs = listOf(SourceCatalog("LATEST", "Latest", paginated = true))
+            override val defaultPolicy = RequestPolicy("test")
+
+            override suspend fun loadListing(catalogId: String, page: Int, http: SourceHttp) =
+                ListingPage(
+                    items = listOf(
+                        ToonItem("w1", "Work 1", "https://slow.example/t1.jpg", "https://slow.example/w1", sourceId = id),
+                    ),
+                    currentPage = 1,
+                    lastPage = 1,
+                )
+
+            override suspend fun search(query: SearchQuery, http: SourceHttp) = emptyList<ToonItem>()
+            override suspend fun loadEpisodes(item: ToonItem, page: Int, http: SourceHttp) =
+                EpisodePage(emptyList(), 1, 1)
+
+            override suspend fun loadEpisodesBackground(item: ToonItem, page: Int, http: SourceHttp): EpisodePage {
+                bgStarted.countDown()
+                try {
+                    awaitCancellation()
+                } catch (e: CancellationException) {
+                    bgCancelled.complete(true)
+                    throw e
+                }
+            }
+
+            override suspend fun resolveImages(episode: EpisodeItem, item: ToonItem, http: SourceHttp) =
+                listOf("https://slow.example/1.jpg")
+        }
+        registry.add(slowSource)
+        sourceSettings.setInstalledIds(setOf(WorkId.LOCAL_SOURCE, "stub", "slow-sync"))
+        controller.setActiveSource("slow-sync")
+
+        assertThat(bgStarted.await(3, TimeUnit.SECONDS)).isTrue()
+
+        val ep = EpisodeItem("ext-1", "Ext 1", null, null, "file:///tmp/ext1.cbz")
+        controller.openExternalReaderSession(ep) { listOf("https://slow.example/1.jpg") }
+
+        assertThat(withTimeout(3_000) { bgCancelled.await() }).isTrue()
     }
 
     @Test

@@ -263,7 +263,6 @@ class JsEngine(
         val policy = RequestPolicy(userAgent = userAgent, referer = referer, extraHeaders = extraHeaders)
         api.policy = policy
         api.sourceId = id
-        api.sourceObj = sourceObj
         api.language = JsValues.asString(ScriptableObject.getProperty(sourceObj, "defaultLanguage"))
         val functions = SOURCE_FUNCTIONS.filter { isFunction(sourceObj, it) }.toSet()
         val catalogs = catalogsFromJs(ScriptableObject.getProperty(sourceObj, "catalogs"))

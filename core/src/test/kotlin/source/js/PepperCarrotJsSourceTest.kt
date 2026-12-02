@@ -213,11 +213,8 @@ class PepperCarrotJsSourceTest {
         }
     }
 
-    private fun loadPepperCarrot(): JsComicSource {
-        val engine = JsEngine()
-        val handle = engine.load(readExample("peppercarrot.js"), "peppercarrot.js")
-        return JsComicSource(engine, handle)
-    }
+    private fun loadPepperCarrot(): JsComicSource =
+        JsComicSource.fromScript(readExample("peppercarrot.js"), "peppercarrot.js")
 
     private class RecordingHttp(
         private val body: String,

@@ -92,7 +92,7 @@ class JsSandboxTest {
     @Test
     fun sourceCallTimesOut() {
         val engine = JsEngine(callTimeoutMs = 400)
-        val handle = engine.load(
+        val source = JsComicSource.fromScript(
             """
             var source = {
               id: "slow",
@@ -106,8 +106,8 @@ class JsSandboxTest {
             };
             """.trimIndent(),
             "slow.js",
+            engine,
         )
-        val source = JsComicSource(engine, handle)
         val error = assertThrows(IllegalStateException::class.java) {
             runBlocking {
                 source.loadListing("LATEST", 1, NoopHttp)
@@ -119,7 +119,7 @@ class JsSandboxTest {
     @Test
     fun sourceCallCancellationThrowsCancellationException() = runBlocking {
         val engine = JsEngine(callTimeoutMs = 5000)
-        val handle = engine.load(
+        val source = JsComicSource.fromScript(
             """
             var source = {
               id: "slow",
@@ -133,8 +133,8 @@ class JsSandboxTest {
             };
             """.trimIndent(),
             "slow.js",
+            engine,
         )
-        val source = JsComicSource(engine, handle)
         var thrown: Throwable? = null
         val job = launch(Dispatchers.Default) {
             try {

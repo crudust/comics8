@@ -1,4 +1,71 @@
 import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
+import org.gradle.process.ExecOperations
+import java.io.File
+import javax.inject.Inject
+
+abstract class CompileMacosAvifNativeTask : DefaultTask() {
+    @get:Inject
+    abstract val execOperations: ExecOperations
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sourceFile: RegularFileProperty
+
+    @get:Input
+    abstract val targetArch: Property<String>
+
+    @get:Input
+    abstract val javaHomePath: Property<String>
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun compile() {
+        val arch = targetArch.get()
+        val outLibDir = File(outputDir.get().asFile, "native/macos-$arch")
+        outLibDir.mkdirs()
+        val outLib = File(outLibDir, "libcomics8_avif.dylib")
+        val jHome = javaHomePath.get()
+        val clangArch = if (arch == "x64") "x86_64" else arch
+        execOperations.exec {
+            commandLine(
+                "clang",
+                "-arch", clangArch,
+                "-dynamiclib",
+                "-O2",
+                "-fPIC",
+                "-Wall",
+                "-Werror",
+                "-I$jHome/include",
+                "-I$jHome/include/darwin",
+                "-framework", "ImageIO",
+                "-framework", "CoreGraphics",
+                "-framework", "CoreFoundation",
+                "-o", outLib.absolutePath,
+                sourceFile.get().asFile.absolutePath,
+            )
+        }
+    }
+}
+
+val isMacOsHost = System.getProperty("os.name").orEmpty().lowercase().contains("mac")
+val hostMacArch = when (System.getProperty("os.arch").orEmpty().lowercase()) {
+    "aarch64", "arm64" -> "arm64"
+    "x86_64", "amd64" -> "x64"
+    else -> System.getProperty("os.arch").orEmpty().lowercase()
+}
+
+val compileMacosAvifNative = if (isMacOsHost) {
+    tasks.register<CompileMacosAvifNativeTask>("compileMacosAvifNative") {
+        sourceFile.set(layout.projectDirectory.file("src/desktopMain/native/macos/comics8_avif_macos.c"))
+        targetArch.set(hostMacArch)
+        javaHomePath.set(providers.systemProperty("java.home"))
+        outputDir.set(layout.buildDirectory.dir("generated/native-resources"))
+    }
+} else {
+    null
+}
 
 val desktopOnly =
     providers.gradleProperty("comics8.desktopOnly").orNull == "true" ||
@@ -48,6 +115,9 @@ kotlin {
 
         named("desktopMain") {
             dependsOn(commonJvmMain)
+            if (compileMacosAvifNative != null) {
+                resources.srcDir(compileMacosAvifNative.map { it.outputDir })
+            }
         }
 
         if (!desktopOnly) {

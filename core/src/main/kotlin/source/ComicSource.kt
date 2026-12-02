@@ -45,6 +45,8 @@ interface ComicSource {
     suspend fun search(query: SearchQuery, http: SourceHttp): List<ToonItem>
     suspend fun suggest(query: SearchQuery, http: SourceHttp): List<SearchSuggestion> = emptyList()
     suspend fun loadEpisodes(item: ToonItem, page: Int, http: SourceHttp): EpisodePage
+    suspend fun loadEpisodesBackground(item: ToonItem, page: Int, http: SourceHttp): EpisodePage =
+        loadEpisodes(item, page, http)
     suspend fun resolveImages(episode: EpisodeItem, item: ToonItem, http: SourceHttp): List<String>
 
     fun imageFallbacks(url: String): List<String> = emptyList()

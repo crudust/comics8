@@ -284,11 +284,8 @@ class MangaDexJsSourceTest {
         }
     }
 
-    private fun loadMangaDex(): JsComicSource {
-        val engine = JsEngine()
-        val handle = engine.load(readExample("mangadex.js"), "mangadex.js")
-        return JsComicSource(engine, handle)
-    }
+    private fun loadMangaDex(): JsComicSource =
+        JsComicSource.fromScript(readExample("mangadex.js"), "mangadex.js")
 
     private class RecordingHttp(
         private val body: String,

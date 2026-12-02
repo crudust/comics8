@@ -8,6 +8,7 @@ import com.comics8.core.source.SourceHttp
 import com.comics8.core.source.SourceLocator
 import com.comics8.core.source.SourceRegistry
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -251,10 +252,34 @@ class HostApiV1Test {
     }
 
     @Test
-    fun fetchAllDoesNotDeadlockWhenJsSourceIsRegistered() {
-        val engine = JsEngine(callTimeoutMs = 3_000)
-        val handle = engine.load(JsTestResources.read("js/hello.js"), "hello.js")
-        val source = JsComicSource(engine, handle)
+    fun fetchAllDoesNotDeadlockWhenJsSourceIsRegistered(): Unit = runBlocking {
+        val script = """
+            var source = {
+              id: "reentrant",
+              displayName: "Reentrant",
+              apiLevel: 1,
+              origin: "https://reentrant.test",
+              catalogs: [{ id: "LATEST", label: "Latest", paginated: true }],
+              ownsHost: function(host) { return host === "cdn.other.test"; },
+              useProxy: function(url) { return url.indexOf("cdn.other.test") >= 0; },
+              loadListing: function() {
+                var results = host.fetchAll([
+                  { url: "https://cdn.other.test/a" },
+                  { url: "https://cdn.other.test/b" }
+                ]);
+                return {
+                  items: results.map(function(r, idx) {
+                    return { id: String(idx + 1), title: String(r.code), href: "/t/" + (idx + 1) };
+                  }),
+                  currentPage: 1,
+                  lastPage: 1
+                };
+              },
+              loadEpisodes: function() { return { items: [], currentPage: 1, lastPage: 1 }; },
+              resolveImages: function() { return []; }
+            };
+        """.trimIndent()
+        val source = JsComicSource.fromScript(script, "reentrant.js", JsEngine(callTimeoutMs = 3_000))
         val registry = SourceRegistry(listOf(source))
         val http = OkHttpClient.Builder()
             .addInterceptor { chain ->
@@ -273,23 +298,8 @@ class HostApiV1Test {
             isProxyEnabled = true,
             sources = SourceLocator { registry },
         )
-        val json = evalJsonOn(
-            engine,
-            handle,
-            """
-            (function() {
-              var results = host.fetchAll([
-                { url: "https://hello.test/a" },
-                { url: "https://hello.test/b" }
-              ]);
-              return { count: results.length, a: results[0].code, b: results[1].code };
-            })()
-            """.trimIndent(),
-            client,
-        )
-        assertThat(json.getInt("count")).isEqualTo(2)
-        assertThat(json.getInt("a")).isEqualTo(200)
-        assertThat(json.getInt("b")).isEqualTo(200)
+        val page = source.loadListing("LATEST", 1, client)
+        assertThat(page.items.map { it.title }).containsExactly("200", "200")
     }
 
     @Test

@@ -31,6 +31,7 @@ internal class BrowseSearchCoordinator(
     private var loadJob: Job? = null
     private var episodeJob: Job? = null
     private var suggestJob: Job? = null
+    private var episodeCountSyncJob: Job? = null
 
     private val catalogCache = ConcurrentHashMap<BrowseTab, List<ToonItem>>()
     private val catalogPages = ConcurrentHashMap<BrowseTab, Pair<Int, Int>>()
@@ -45,10 +46,16 @@ internal class BrowseSearchCoordinator(
         episodeJob?.cancel()
     }
 
+    fun cancelEpisodeCountSync() {
+        episodeCountSyncJob?.cancel()
+        episodeCountSyncJob = null
+    }
+
     fun close() {
         loadJob?.cancel()
         episodeJob?.cancel()
         suggestJob?.cancel()
+        cancelEpisodeCountSync()
     }
 
     fun updateCachedItems(tab: BrowseTab, items: List<ToonItem>) {
@@ -84,6 +91,7 @@ internal class BrowseSearchCoordinator(
         }
         loadJob?.cancel()
         episodeJob?.cancel()
+        cancelEpisodeCountSync()
         controller.readerSession.cancelReaderJob()
         val cached = catalogCache[tab]
         val (cachedPage, cachedLastPage) = catalogPages[tab] ?: Pair(1, 1)
@@ -199,6 +207,7 @@ internal class BrowseSearchCoordinator(
         if (q.isEmpty()) return
         controller.readerSession.cancelReaderJob()
         episodeJob?.cancel()
+        cancelEpisodeCountSync()
         state.update {
             it.copy(
                 searchQuery = q,
@@ -317,6 +326,7 @@ internal class BrowseSearchCoordinator(
         }
         lastViewedSeries = item
         episodeJob?.cancel()
+        cancelEpisodeCountSync()
         val sortOrder = sourceSettings.episodeSortOrder(item.sourceId)
         state.update {
             it.copy(
@@ -822,7 +832,8 @@ internal class BrowseSearchCoordinator(
     }
 
     private fun triggerEpisodeCountSync(items: List<ToonItem>) {
-        repository.syncEpisodeCounts(
+        episodeCountSyncJob?.cancel()
+        episodeCountSyncJob = repository.syncEpisodeCounts(
             items,
             onThumbnailResolved = ::updateThumbnailIfBlank,
             onUpdated = { workId, total, progressText ->

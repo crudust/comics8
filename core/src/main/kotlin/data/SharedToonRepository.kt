@@ -40,6 +40,7 @@ import com.comics8.core.sync.BaseSyncManager
 import com.comics8.core.sync.SourceSampleWorkWire
 import com.comics8.core.sync.SourceResolveWire
 import com.comics8.core.sync.SyncCatalogWire
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,12 +49,15 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 open class SharedToonRepository(
     val client: ToonClient,
@@ -186,24 +190,32 @@ open class SharedToonRepository(
         return parsed.copy(items = applyFlags(parsed.items).distinctBy { it.listingKey() })
     }
 
-    suspend fun loadEpisodes(item: ToonItem, page: Int): EpisodePage = withContext(Dispatchers.IO) {
-        val source = sourceFor(item)
-        val parsed = source.loadEpisodes(item, page, client)
-        if (parsed.items.isEmpty() && !source.emptyEpisodesOk) {
-            error("회차 목록을 읽지 못했습니다.")
+    suspend fun loadEpisodes(item: ToonItem, page: Int): EpisodePage =
+        loadEpisodes(item, page, background = false)
+
+    internal suspend fun loadEpisodes(item: ToonItem, page: Int, background: Boolean): EpisodePage =
+        withContext(Dispatchers.IO) {
+            val source = sourceFor(item)
+            val parsed = if (background) {
+                source.loadEpisodesBackground(item, page, client)
+            } else {
+                source.loadEpisodes(item, page, client)
+            }
+            if (parsed.items.isEmpty() && !source.emptyEpisodesOk) {
+                error("회차 목록을 읽지 못했습니다.")
+            }
+            val firstEp = parsed.items.firstOrNull()
+            val firstDate = firstEp?.date
+            val firstThumb = firstEp?.thumbUrl
+            val workId = item.workId()
+            touchFavoriteUpdatedAt(workId, firstDate)
+            touchFavoriteThumbnail(workId, firstThumb)
+            val readMap = store.getReadEpisodes(workId).associateBy { it.wrId }
+            val readStates = readMap.mapValues { (_, read) ->
+                RepositoryTransforms.EpisodeReadState(read.readAt, read.lastPage)
+            }
+            RepositoryTransforms.enrichEpisodePage(parsed, readStates)
         }
-        val firstEp = parsed.items.firstOrNull()
-        val firstDate = firstEp?.date
-        val firstThumb = firstEp?.thumbUrl
-        val workId = item.workId()
-        touchFavoriteUpdatedAt(workId, firstDate)
-        touchFavoriteThumbnail(workId, firstThumb)
-        val readMap = store.getReadEpisodes(workId).associateBy { it.wrId }
-        val readStates = readMap.mapValues { (_, read) ->
-            RepositoryTransforms.EpisodeReadState(read.readAt, read.lastPage)
-        }
-        RepositoryTransforms.enrichEpisodePage(parsed, readStates)
-    }
 
     suspend fun loadAllEpisodes(item: ToonItem): List<EpisodeItem> =
         EpisodeCatalog.loadAllPages { page -> loadEpisodes(item, page) }
@@ -408,61 +420,72 @@ open class SharedToonRepository(
         if (targets.isEmpty()) return emptyList()
 
         val discoveredUpdates = Collections.synchronizedList(mutableListOf<SyncCatalogWire>())
-        val semaphore = Semaphore(3)
-        coroutineScope {
-            targets.map { target ->
-                async {
-                    val key = target.workId().storageKey()
-                    try {
-                        semaphore.withPermit {
-                            val metadata = fetchEpisodeMetadata(target)
-                            val counted = metadata.total
-                            val thumb = metadata.thumbUrl
-                            if (!thumb.isNullOrBlank()) {
-                                onThumbnailResolved?.invoke(target.workId(), thumb)
-                            }
-                            if (counted != null) {
-                                val prev = catalogTotals.put(key, counted)
-                                val updatedAt = now()
-                                store.recordCatalogTotal(target.workId(), counted, updatedAt)
+        val nextIndex = AtomicInteger(0)
+        val workerCount = minOf(SYNC_CONCURRENCY, targets.size)
+        try {
+            coroutineScope {
+                repeat(workerCount) {
+                    launch {
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val idx = nextIndex.getAndIncrement()
+                            if (idx >= targets.size) break
+                            val target = targets[idx]
+                            val key = target.workId().storageKey()
+                            try {
+                                val metadata = fetchEpisodeMetadata(target, background = true)
+                                val counted = metadata.total
+                                val thumb = metadata.thumbUrl
+                                if (!thumb.isNullOrBlank()) {
+                                    onThumbnailResolved?.invoke(target.workId(), thumb)
+                                }
+                                if (counted != null) {
+                                    val prev = catalogTotals.put(key, counted)
+                                    val updatedAt = now()
+                                    store.recordCatalogTotal(target.workId(), counted, updatedAt)
 
-                                if (prev != counted) {
-                                    discoveredUpdates.add(
-                                        SyncCatalogWire(
-                                            sourceId = target.sourceId,
-                                            toonId = target.id,
-                                            totalEpisodes = counted.count,
-                                            updatedAt = updatedAt,
-                                            lastPage = counted.lastPage,
-                                            pageSize = counted.pageSize,
-                                            delta = counted.delta,
-                                        ),
+                                    if (prev != counted) {
+                                        discoveredUpdates.add(
+                                            SyncCatalogWire(
+                                                sourceId = target.sourceId,
+                                                toonId = target.id,
+                                                totalEpisodes = counted.count,
+                                                updatedAt = updatedAt,
+                                                lastPage = counted.lastPage,
+                                                pageSize = counted.pageSize,
+                                                delta = counted.delta,
+                                            ),
+                                        )
+                                    }
+
+                                    val existing = store.getHistory(target.workId())
+                                    val updatedHist = existing?.withMergedTotal(counted)
+                                    if (existing != null && updatedHist != null && updatedHist !== existing) {
+                                        saveHistoryRecord(updatedHist)
+                                        historyMap[key] = updatedHist
+                                    }
+                                    val progressText = formatReadProgress(
+                                        target.sourceId,
+                                        updatedHist?.lastReadOrder ?: 0,
+                                        counted,
+                                        readCountsMap[key] ?: 0,
                                     )
+                                    if (progressText.isNotBlank()) {
+                                        onUpdated?.invoke(target.workId(), counted, progressText)
+                                    }
                                 }
-
-                                val existing = store.getHistory(target.workId())
-                                val updatedHist = existing?.withMergedTotal(counted)
-                                if (existing != null && updatedHist != null && updatedHist !== existing) {
-                                    saveHistoryRecord(updatedHist)
-                                    historyMap[key] = updatedHist
-                                }
-                                val progressText = formatReadProgress(
-                                    target.sourceId,
-                                    updatedHist?.lastReadOrder ?: 0,
-                                    counted,
-                                    readCountsMap[key] ?: 0,
-                                )
-                                if (progressText.isNotBlank()) {
-                                    onUpdated?.invoke(target.workId(), counted, progressText)
-                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                            } finally {
+                                activeSyncKeys.remove(key)
                             }
                         }
-                    } catch (_: Exception) {
-                    } finally {
-                        activeSyncKeys.remove(key)
                     }
                 }
-            }.awaitAll()
+            }
+        } finally {
+            targets.forEach { activeSyncKeys.remove(it.workId().storageKey()) }
         }
         return discoveredUpdates
     }
@@ -484,6 +507,13 @@ open class SharedToonRepository(
     suspend fun fetchEpisodeMetadata(
         item: ToonItem,
         knownPage: EpisodePage? = null,
+    ): RepositoryTransforms.EpisodeMetadata =
+        fetchEpisodeMetadata(item, knownPage, background = false)
+
+    internal suspend fun fetchEpisodeMetadata(
+        item: ToonItem,
+        knownPage: EpisodePage? = null,
+        background: Boolean,
     ): RepositoryTransforms.EpisodeMetadata = withContext(Dispatchers.IO) {
         val pageSize = sourceFor(item).episodePageSize
         val needThumb = item.thumbUrl.isBlank()
@@ -496,7 +526,7 @@ open class SharedToonRepository(
         val loaded = HashMap<Int, EpisodePage>()
         if (knownPage != null) loaded[knownPage.currentPage] = knownPage
         suspend fun page(number: Int): EpisodePage =
-            loaded[number] ?: loadEpisodes(item, number).also { loaded[number] = it }
+            loaded[number] ?: loadEpisodes(item, number, background = background).also { loaded[number] = it }
         fun thumbFrom(number: Int): String? =
             if (!needThumb) null else loaded[number]?.items?.firstOrNull()?.thumbUrl?.ifBlank { null }
 
@@ -977,4 +1007,8 @@ open class SharedToonRepository(
         updatedAt = updatedAt,
         sourceId = sourceId,
     )
+
+    private companion object {
+        const val SYNC_CONCURRENCY = 3
+    }
 }

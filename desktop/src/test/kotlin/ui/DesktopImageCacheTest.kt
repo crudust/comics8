@@ -33,7 +33,6 @@ import com.comics8.desktop.ui.util.DesktopCoil
 import com.comics8.core.image.ImageCacheConfig
 import com.comics8.core.image.ImageDecodeOutOfMemoryException
 import com.comics8.core.image.ReaderDecodeSizing
-import com.comics8.desktop.ui.util.ReclaimingMemoryCache
 import com.comics8.shared.image.SkiaThumbEncoder
 import com.comics8.shared.image.buildComicsImageLoader
 import com.comics8.shared.image.readerImageSizing
@@ -409,63 +408,6 @@ class DesktopImageCacheTest {
             }
         } finally {
             loader.shutdown()
-        }
-    }
-
-    @Test
-    fun reclaimingMemoryCacheTriggersCallbackOnEvictionThresholdAndResetsCleanly() {
-        val delegate = MemoryCache.Builder()
-            .maxSizeBytes(1024L)
-            .weakReferencesEnabled(false)
-            .build()
-        var reclaimCalls = 0
-        val cache = ReclaimingMemoryCache(
-            delegate = delegate,
-            reclaimThresholdBytes = 500L,
-            onReclaimThresholdReached = { reclaimCalls++ },
-        )
-        val bitmaps = mutableListOf<Bitmap>()
-        fun newImageValue(): MemoryCache.Value {
-            val bmp = Bitmap().apply {
-                allocN32Pixels(10, 10)
-                setImmutable()
-            }
-            bitmaps += bmp
-            return MemoryCache.Value(bmp.asImage(shareable = true))
-        }
-        try {
-            val k1 = MemoryCache.Key("k1")
-            val k2 = MemoryCache.Key("k2")
-            val k3 = MemoryCache.Key("k3")
-            val k4 = MemoryCache.Key("k4")
-
-            cache[k1] = newImageValue() // size=400, evicted=0
-            cache[k2] = newImageValue() // size=800, evicted=0
-            assertThat(reclaimCalls).isEqualTo(0)
-
-            cache[k3] = newImageValue() // evicts k1 (400 < 500)
-            assertThat(reclaimCalls).isEqualTo(0)
-
-            cache[k4] = newImageValue() // evicts k2 (400 + 400 = 800 >= 500)
-            assertThat(reclaimCalls).isEqualTo(1)
-
-            // Overwrite k4 -> evicts previous 400 (< 500)
-            cache[k4] = newImageValue()
-            assertThat(reclaimCalls).isEqualTo(1)
-
-            // Remove k3 -> evicts 400 (400 + 400 >= 500)
-            assertThat(cache.remove(k3)).isTrue()
-            assertThat(reclaimCalls).isEqualTo(2)
-
-            // Partial eviction cleared before reaching threshold does not carry over
-            assertThat(cache.remove(k4)).isTrue() // 400 < 500
-            cache.clear()
-            cache[k1] = newImageValue()
-            assertThat(cache.remove(k1)).isTrue() // 400 < 500
-            assertThat(reclaimCalls).isEqualTo(2)
-        } finally {
-            cache.clear()
-            bitmaps.forEach { it.close() }
         }
     }
 

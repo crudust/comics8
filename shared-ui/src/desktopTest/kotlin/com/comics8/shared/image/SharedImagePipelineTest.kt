@@ -10,6 +10,7 @@ import coil3.request.Options
 import coil3.request.CachePolicy
 import coil3.request.SuccessResult
 import coil3.request.maxBitmapSize
+import coil3.size.Scale
 import coil3.size.Size
 import coil3.toUri
 import com.comics8.core.image.DecodedAvifBuffer
@@ -333,6 +334,77 @@ class SharedImagePipelineTest {
             assertThat(sampled.getColor(0, 0)).isEqualTo(0xFFFF1122.toInt())
             assertThat(sampled.getColor(0, 16)).isEqualTo(0xFF667788.toInt())
             assertThat(sampled.getColor(2, 32)).isEqualTo(0xFF12AB34.toInt())
+        }
+    }
+
+    @Test
+    fun macNativeAvifDecoderPreservesOrientationChannelsAlphaAndDownsamples() = runBlocking {
+        if (!System.getProperty("os.name").orEmpty().lowercase().contains("mac")) return@runBlocking
+        assertThat(MacNativeAvifDecoder.isAvailable).isTrue()
+
+        val surface = Surface.makeRasterN32Premul(20, 40)
+        val pngBytes = surface.use { s ->
+            s.canvas.drawRect(Rect.makeLTRB(0f, 0f, 20f, 20f), Paint().apply { color = 0xFFFF0000.toInt() })
+            s.canvas.drawRect(Rect.makeLTRB(0f, 20f, 10f, 40f), Paint().apply { color = 0x800000FF.toInt() })
+            s.canvas.drawRect(Rect.makeLTRB(10f, 20f, 20f, 40f), Paint().apply { color = 0xFF00FF00.toInt() })
+            s.makeImageSnapshot().use { snap ->
+                snap.encodeToData(EncodedImageFormat.PNG, 100)!!.bytes
+            }
+        }
+
+        val fullOpts = Options(
+            context = PlatformContext.INSTANCE,
+            size = Size(100, 100),
+            scale = Scale.FIT,
+        )
+        val full = MacNativeAvifDecoder.decodeBitmap(pngBytes, fullOpts)
+        assertThat(full).isNotNull()
+        assertThat(full!!.isSampled).isFalse()
+        val fullBmp = (full.image as BitmapImage).bitmap
+        try {
+            assertThat(fullBmp.width).isEqualTo(20)
+            assertThat(fullBmp.height).isEqualTo(40)
+            assertThat(fullBmp.isImmutable).isTrue()
+
+            val top = fullBmp.getColor(2, 2)
+            assertThat((top ushr 24) and 0xFF).isEqualTo(0xFF)
+            assertThat((top ushr 16) and 0xFF).isGreaterThan(240)
+            assertThat((top ushr 8) and 0xFF).isLessThan(15)
+            assertThat(top and 0xFF).isLessThan(15)
+
+            val bottomLeft = fullBmp.getColor(2, 35)
+            assertThat((bottomLeft ushr 24) and 0xFF).isWithin(5).of(0x80)
+            assertThat((bottomLeft ushr 16) and 0xFF).isLessThan(15)
+            assertThat((bottomLeft ushr 8) and 0xFF).isLessThan(15)
+            assertThat(bottomLeft and 0xFF).isGreaterThan(230)
+
+            val bottomRight = fullBmp.getColor(17, 35)
+            assertThat((bottomRight ushr 24) and 0xFF).isEqualTo(0xFF)
+            assertThat((bottomRight ushr 16) and 0xFF).isLessThan(15)
+            assertThat((bottomRight ushr 8) and 0xFF).isGreaterThan(240)
+            assertThat(bottomRight and 0xFF).isLessThan(15)
+        } finally {
+            fullBmp.close()
+        }
+
+        val downOpts = Options(
+            context = PlatformContext.INSTANCE,
+            size = Size(10, 20),
+            scale = Scale.FIT,
+        )
+        val down = MacNativeAvifDecoder.decodeBitmap(pngBytes, downOpts)
+        assertThat(down).isNotNull()
+        assertThat(down!!.isSampled).isTrue()
+        val downBmp = (down.image as BitmapImage).bitmap
+        try {
+            assertThat(downBmp.width).isEqualTo(10)
+            assertThat(downBmp.height).isEqualTo(20)
+            val topDown = downBmp.getColor(2, 2)
+            assertThat((topDown ushr 16) and 0xFF).isGreaterThan(240)
+            val rightDown = downBmp.getColor(8, 17)
+            assertThat((rightDown ushr 8) and 0xFF).isGreaterThan(240)
+        } finally {
+            downBmp.close()
         }
     }
 }

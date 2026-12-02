@@ -18,25 +18,13 @@ import com.comics8.shared.image.buildComicsImageLoader
 import okhttp3.OkHttpClient
 import org.jetbrains.skia.Graphics
 import java.io.File
-import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledFuture
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 
 object DesktopCoil {
     private const val SKIKO_GPU_CACHE_LIMIT_KEY = "skiko.gpu.resourceCacheLimit"
-    private const val GC_DELAY_MS = 300L
-    private const val GC_COOLDOWN_MS = 5_000L
 
     private val cacheRoot = File(System.getProperty("user.home"), ".comics8/cache")
     private val singletonRegistered = AtomicBoolean(false)
-    private val lastGcAtNanos = AtomicLong(0L)
-    private val gcLock = Any()
-    private val gcScheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
-        Thread(runnable, "comics8-native-memory-reclaim").apply { isDaemon = true }
-    }
-    private var pendingGc: ScheduledFuture<*>? = null
 
     val coverThumbs = CoverThumbCache(
         File(System.getProperty("user.home"), ".comics8/thumbs"),
@@ -45,14 +33,10 @@ object DesktopCoil {
         targetSizeBytes = ImageCacheConfig.THUMBNAIL_DISK_CACHE_TARGET_BYTES,
     )
 
-    val memoryCache: MemoryCache = ReclaimingMemoryCache(
-        delegate = MemoryCache.Builder()
-            .maxSizeBytes(ImageCacheConfig.DESKTOP_MEMORY_CACHE_MAX_BYTES)
-            .weakReferencesEnabled(false)
-            .build(),
-        reclaimThresholdBytes = ImageCacheConfig.DESKTOP_NATIVE_RECLAIM_EVICTION_BYTES,
-        onReclaimThresholdReached = ::purgeSkiaAndScheduleGc,
-    )
+    val memoryCache: MemoryCache = MemoryCache.Builder()
+        .maxSizeBytes(ImageCacheConfig.DESKTOP_MEMORY_CACHE_MAX_BYTES)
+        .weakReferencesEnabled(false)
+        .build()
 
     @Volatile
     private var imageLoader: ImageLoader? = null
@@ -114,11 +98,6 @@ object DesktopCoil {
         memoryCache.trimToSize(memoryCache.maxSize / ImageCacheConfig.MEMORY_CACHE_TRIM_DIVISOR)
         ReaderCropRectCache.clear()
         runCatching { Graphics.purgeAllCaches() }
-        synchronized(gcLock) {
-            pendingGc?.cancel(false)
-            pendingGc = null
-        }
-        lastGcAtNanos.set(System.nanoTime())
         System.gc()
     }
 
@@ -126,14 +105,14 @@ object DesktopCoil {
         memoryCache.clear()
         ReaderCropRectCache.clear()
         SkiaTileSourceCache.clear()
-        purgeSkiaAndScheduleGc()
+        runCatching { Graphics.purgeAllCaches() }
     }
 
     fun trimMemory() {
         memoryCache.trimToSize(memoryCache.maxSize / ImageCacheConfig.MEMORY_CACHE_TRIM_DIVISOR)
         ReaderCropRectCache.clear()
         SkiaTileSourceCache.clear()
-        purgeSkiaAndScheduleGc()
+        runCatching { Graphics.purgeAllCaches() }
     }
 
     fun clearFailures() {
@@ -142,35 +121,11 @@ object DesktopCoil {
 
     fun close() {
         AvifDecoder.onMemoryPressure = null
-        synchronized(gcLock) {
-            pendingGc?.cancel(false)
-            pendingGc = null
-        }
         memoryCache.clear()
         ReaderCropRectCache.clear()
         SkiaTileSourceCache.clear()
         runCatching { Graphics.purgeAllCaches() }
         imageLoader?.shutdown()
         imageLoader = null
-    }
-
-    private fun purgeSkiaAndScheduleGc() {
-        runCatching { Graphics.purgeAllCaches() }
-        val now = System.nanoTime()
-        val last = lastGcAtNanos.get()
-        if (last != 0L && (now - last) < TimeUnit.MILLISECONDS.toNanos(GC_COOLDOWN_MS)) {
-            return
-        }
-        synchronized(gcLock) {
-            pendingGc?.cancel(false)
-            pendingGc = gcScheduler.schedule(
-                {
-                    lastGcAtNanos.set(System.nanoTime())
-                    System.gc()
-                },
-                GC_DELAY_MS,
-                TimeUnit.MILLISECONDS,
-            )
-        }
     }
 }

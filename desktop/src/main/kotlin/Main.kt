@@ -44,7 +44,6 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
-import com.comics8.core.network.ImageFallbacks
 import com.comics8.core.network.ToonClient
 import com.comics8.core.source.SourceBindingManager
 import com.comics8.core.source.SourceBootstrap
@@ -82,7 +81,6 @@ import com.comics8.desktop.ui.reader.ReaderKeyDispatcher
 import com.comics8.desktop.ui.reader.ReaderPane
 import com.comics8.desktop.ui.reader.isReaderKeyDispatchActive
 import com.comics8.desktop.ui.util.DesktopCoil
-import com.comics8.shared.ui.LocalImageFallbacksProvider
 import com.comics8.shared.ui.LocalPlatformBackHandler
 import com.comics8.shared.ui.LocalPlatformUiBridge
 import com.comics8.shared.ui.PlatformUiBridge
@@ -331,7 +329,6 @@ fun main(args: Array<String>) {
                         ComicsDesktopApp(
                             state = state,
                             viewModel = viewModel,
-                            fallbacksProvider = { url -> ImageFallbacks.forUrl(url, registry) },
                             backHandlerStack = backHandlerStack,
                         )
                     }
@@ -353,7 +350,6 @@ private fun rememberApplicationIcon(): BitmapPainter = remember {
 internal fun ComicsDesktopApp(
     state: DesktopUiState,
     viewModel: DesktopViewModel,
-    fallbacksProvider: (String) -> List<String> = { emptyList() },
     backHandlerStack: DesktopBackHandlerStack = remember { DesktopBackHandlerStack() },
 ) {
     val strings = remember(state.appLanguage) { I18n.strings(state.appLanguage) }
@@ -410,7 +406,6 @@ internal fun ComicsDesktopApp(
         LocalStrings provides strings,
         LocalPlatformUiBridge provides platformBridge,
         LocalPlatformBackHandler provides backHandler,
-        LocalImageFallbacksProvider provides fallbacksProvider,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             ComicsDesktopAppContent(state = state, viewModel = viewModel)

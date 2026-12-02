@@ -117,6 +117,7 @@ data class ReaderPlatformConfig(
 
 private const val TAP_EDGE_FRACTION = 0.35f
 private const val READER_PRELOAD_DEBOUNCE_MS = 120L
+private const val READER_PRELOAD_WAIT_FOR_CURRENT_MS = 600L
 private val SINGLE_PRELOAD_OFFSETS = listOf(2, 3)
 private val DUAL_PRELOAD_OFFSETS = listOf(2)
 
@@ -151,14 +152,15 @@ private fun PreloadReaderImagesEffect(
     currentPage: Int,
     readerImages: List<String>,
     sizeKey: Any?,
+    currentPageReady: Boolean,
     resolveTargets: () -> List<PreloadTarget>,
     onDimensionsLoaded: (imageIndex: Int, width: Int, height: Int) -> Unit,
 ) {
     val platformContext = LocalPlatformContext.current
     val currentResolveTargets by rememberUpdatedState(resolveTargets)
     val currentOnDimensionsLoaded by rememberUpdatedState(onDimensionsLoaded)
-    LaunchedEffect(currentPage, readerImages, sizeKey) {
-        delay(READER_PRELOAD_DEBOUNCE_MS)
+    LaunchedEffect(currentPage, readerImages, sizeKey, currentPageReady) {
+        delay(if (currentPageReady) READER_PRELOAD_DEBOUNCE_MS else READER_PRELOAD_WAIT_FOR_CURRENT_MS)
         val imageLoader = SingletonImageLoader.get(platformContext)
         val targets = currentResolveTargets().distinctBy { it.url }
         if (targets.isEmpty()) return@LaunchedEffect
@@ -787,6 +789,7 @@ private fun SharedReaderSinglePagePane(
             currentPage = pagerState.currentPage,
             readerImages = state.readerImages,
             sizeKey = readerMaxBitmapSize,
+            currentPageReady = currentImageIndex?.let { state.imageAspectRatios.containsKey(it) } == true,
             resolveTargets = {
                 SINGLE_PRELOAD_OFFSETS.mapNotNull { offset ->
                     val nextSlice = currentSlices.getOrNull(pagerState.currentPage + offset) ?: return@mapNotNull null
@@ -943,10 +946,18 @@ private fun SharedReaderDualPagePane(
             (constraints.maxWidth / 2).coerceAtLeast(1),
             constraints.maxHeight,
         )
+        val currentSpreadObj = spreads.getOrNull(pagerState.currentPage)
+        val currentSpreadReady = when (currentSpreadObj) {
+            is DualSpread.Single -> state.imageAspectRatios.containsKey(currentSpreadObj.index)
+            is DualSpread.Dual -> state.imageAspectRatios.containsKey(currentSpreadObj.firstIndex) &&
+                state.imageAspectRatios.containsKey(currentSpreadObj.secondIndex)
+            null -> false
+        }
         PreloadReaderImagesEffect(
             currentPage = pagerState.currentPage,
             readerImages = state.readerImages,
             sizeKey = readerMaxBitmapSize to dualHalfMaxBitmapSize,
+            currentPageReady = currentSpreadReady,
             resolveTargets = {
                 DUAL_PRELOAD_OFFSETS.flatMap { offset ->
                     when (val nextSpread = currentSpreads.getOrNull(pagerState.currentPage + offset)) {
@@ -975,7 +986,6 @@ private fun SharedReaderDualPagePane(
             onDimensionsLoaded = controller::recordImageAspectRatio,
         )
 
-        val currentSpreadObj = spreads.getOrNull(pagerState.currentPage)
         val currentRangeText = remember(currentSpreadObj, state.readerImages.size, isR2L) {
             when (currentSpreadObj) {
                 is DualSpread.Single -> "${currentSpreadObj.index + 1} / ${state.readerImages.size}"

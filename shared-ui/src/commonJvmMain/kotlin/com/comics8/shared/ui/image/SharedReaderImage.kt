@@ -51,7 +51,6 @@ import com.comics8.shared.image.extractCropImageTarget
 import com.comics8.shared.image.readerImageSizing
 import com.comics8.shared.image.readerTile
 import com.comics8.shared.image.readerTileIdentity
-import com.comics8.shared.ui.LocalImageFallbacksProvider
 import com.comics8.shared.ui.theme.LocalStrings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -72,31 +71,16 @@ fun ReaderImage(
 ) {
     val strings = LocalStrings.current
     val platformContext = LocalPlatformContext.current
-    val fallbacksProvider = LocalImageFallbacksProvider.current
     var retryKey by remember(url) { mutableStateOf(0) }
-    val fallbacks = remember(url) {
-        if (url != null && (url.startsWith("http://", true) || url.startsWith("https://", true))) {
-            fallbacksProvider(url)
-        } else {
-            emptyList()
-        }
-    }
-    val effectiveUrl = remember(url, retryKey, fallbacks) {
-        if (retryKey >= 2 && fallbacks.isNotEmpty()) {
-            fallbacks[(retryKey - 2) % fallbacks.size]
-        } else {
-            url
-        }
-    }
-    val imageModel = remember(effectiveUrl, half, tile, retryKey, maxBitmapSize, platformContext) {
+    val imageModel = remember(url, half, tile, retryKey, maxBitmapSize, platformContext) {
         val isTiled = tile != null && tile.tileCount > 1
         ImageRequest.Builder(platformContext)
-            .data(effectiveUrl)
-            .readerTile(tile, sourceKey = effectiveUrl)
+            .data(url)
+            .readerTile(tile, sourceKey = url)
             .readerImageSizing(maxBitmapSize, allowDiskCache = isTiled)
             .apply {
                 if (isTiled) {
-                    memoryCacheKey(readerTileIdentity(effectiveUrl.toString(), tile))
+                    memoryCacheKey(readerTileIdentity(url.toString(), tile))
                 }
                 if (retryKey > 0) {
                     memoryCachePolicy(CachePolicy.WRITE_ONLY)
@@ -195,7 +179,7 @@ fun ReaderImage(
                     extractCropImageTarget(successState.result.image)
                 }
                 if (cropTarget != null) {
-                    val cropKeyUrl = effectiveUrl.orEmpty()
+                    val cropKeyUrl = url.orEmpty()
                     val w = cropTarget.width
                     val h = cropTarget.height
                     val regionLeft = if (half == ImageHalf.LEFT) 0 else w / 2

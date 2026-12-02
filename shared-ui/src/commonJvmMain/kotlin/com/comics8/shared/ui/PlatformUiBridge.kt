@@ -40,10 +40,6 @@ val LocalPlatformBackHandler = staticCompositionLocalOf<@Composable (Boolean, ()
     { _, _ -> }
 }
 
-val LocalImageFallbacksProvider = staticCompositionLocalOf<(String) -> List<String>> {
-    { emptyList() }
-}
-
 @Composable
 fun PlatformBackHandler(
     enabled: Boolean = true,
