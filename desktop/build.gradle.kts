@@ -40,8 +40,9 @@ compose.desktop {
         mainClass = "com.comics8.desktop.MainKt"
         jvmArgs += listOf(
             "-Xms32m",
-            "-Xmx256m",
+            "-Xmx512m",
             "-XX:+UseG1GC",
+            "-XX:G1HeapRegionSize=4m",
             "-XX:MinHeapFreeRatio=15",
             "-XX:MaxHeapFreeRatio=30",
             "-XX:G1PeriodicGCInterval=30000",
@@ -64,7 +65,7 @@ compose.desktop {
                 "jdk.unsupported",
             )
             packageName = "Comics8"
-            packageVersion = "1.2.68"
+            packageVersion = "1.2.69"
             description = "Comics8 Monitor Desktop"
             macOS {
                 bundleID = "com.comics8.desktop"

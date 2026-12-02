@@ -1,5 +1,6 @@
 package com.comics8.core.image
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
@@ -8,6 +9,28 @@ import org.glavo.avif.AvifImage
 import org.glavo.avif.AvifImageReaderFactory
 import org.glavo.avif.AvifPixelFormat
 import java.nio.IntBuffer
+import java.util.Collections
+import java.util.IdentityHashMap
+
+class ImageDecodeOutOfMemoryException(
+    message: String,
+    cause: OutOfMemoryError,
+) : RuntimeException(message, cause)
+
+fun Throwable?.isOutOfMemoryFailure(): Boolean {
+    if (this == null) return false
+    val visited = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+    var current: Throwable? = this
+    var depth = 0
+    while (current != null && depth < 32 && visited.add(current)) {
+        if (current is OutOfMemoryError || current is ImageDecodeOutOfMemoryException) {
+            return true
+        }
+        current = current.cause
+        depth++
+    }
+    return false
+}
 
 data class DecodedAvif(
     val width: Int,
@@ -36,7 +59,10 @@ data class DecodedAvifBuffer(
 
 object AvifDecoder {
     private val READER_FACTORY = AvifImageReaderFactory.DEFAULT.withOutputPixelFormat(AvifPixelFormat.ARGB_8888)
-    private val decodeSemaphore = Semaphore(2)
+    private val decodeSemaphore = Semaphore(1)
+
+    @Volatile
+    var onMemoryPressure: (() -> Unit)? = null
 
     fun isAvif(bytes: ByteArray): Boolean {
         if (bytes.size < 12) return false
@@ -48,7 +74,31 @@ object AvifDecoder {
         return "avif" in header || "avis" in header || "mif1" in header
     }
 
-    fun decodeBuffer(bytes: ByteArray): DecodedAvifBuffer? = try {
+    internal inline fun <T> runWithOomRecovery(
+        inputSizeBytes: Int,
+        attemptBlock: () -> T,
+    ): T {
+        var lastOom: OutOfMemoryError? = null
+        for (attempt in 0..1) {
+            try {
+                return attemptBlock()
+            } catch (oom: OutOfMemoryError) {
+                lastOom = oom
+                System.err.println(
+                    "AvifDecoder.decode OOM on attempt ${attempt + 1} ($inputSizeBytes bytes): ${oom.message}",
+                )
+                if (attempt == 0) {
+                    runCatching { onMemoryPressure?.invoke() }
+                }
+            }
+        }
+        throw ImageDecodeOutOfMemoryException(
+            "Out of memory decoding AVIF ($inputSizeBytes bytes)",
+            lastOom ?: OutOfMemoryError(),
+        )
+    }
+
+    private fun readFrameBuffer(bytes: ByteArray): DecodedAvifBuffer? = try {
         val image = AvifImage.read(bytes, READER_FACTORY)
         val frame = image.firstFrame()
         val w = frame.width()
@@ -59,18 +109,28 @@ object AvifDecoder {
         }
         DecodedAvifBuffer(w, h, pixels)
     } catch (e: Throwable) {
-        if (e is VirtualMachineError && e !is OutOfMemoryError) throw e
-        if (e is OutOfMemoryError || isAvif(bytes)) {
+        if (e is CancellationException || e is OutOfMemoryError) throw e
+        if (e is VirtualMachineError) throw e
+        if (isAvif(bytes)) {
             System.err.println("AvifDecoder.decode failed (${bytes.size} bytes): ${e.javaClass.simpleName}: ${e.message}")
         }
         null
     }
 
-    suspend fun decodeBufferCancellable(bytes: ByteArray): DecodedAvifBuffer? {
+    fun decodeBuffer(bytes: ByteArray): DecodedAvifBuffer? =
+        runWithOomRecovery(bytes.size) { readFrameBuffer(bytes) }
+
+    suspend fun <T> withDecodedBuffer(
+        bytes: ByteArray,
+        block: (DecodedAvifBuffer) -> T,
+    ): T? {
         currentCoroutineContext().ensureActive()
         return decodeSemaphore.withPermit {
             currentCoroutineContext().ensureActive()
-            decodeBuffer(bytes)
+            runWithOomRecovery(bytes.size) {
+                val decoded = readFrameBuffer(bytes) ?: return@runWithOomRecovery null
+                block(decoded)
+            }
         }
     }
 

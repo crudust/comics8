@@ -4,6 +4,7 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.memory.MemoryCache
+import com.comics8.core.image.AvifDecoder
 import com.comics8.core.image.ImageCacheConfig
 import com.comics8.core.network.ImageFallbacks
 import com.comics8.core.source.SourceRegistry
@@ -44,10 +45,14 @@ object DesktopCoil {
         targetSizeBytes = ImageCacheConfig.THUMBNAIL_DISK_CACHE_TARGET_BYTES,
     )
 
-    val memoryCache: MemoryCache = MemoryCache.Builder()
-        .maxSizeBytes(ImageCacheConfig.DESKTOP_MEMORY_CACHE_MAX_BYTES)
-        .weakReferencesEnabled(false)
-        .build()
+    val memoryCache: MemoryCache = ReclaimingMemoryCache(
+        delegate = MemoryCache.Builder()
+            .maxSizeBytes(ImageCacheConfig.DESKTOP_MEMORY_CACHE_MAX_BYTES)
+            .weakReferencesEnabled(false)
+            .build(),
+        reclaimThresholdBytes = ImageCacheConfig.DESKTOP_NATIVE_RECLAIM_EVICTION_BYTES,
+        onReclaimThresholdReached = ::purgeSkiaAndScheduleGc,
+    )
 
     @Volatile
     private var imageLoader: ImageLoader? = null
@@ -97,10 +102,24 @@ object DesktopCoil {
         val previous = this.imageLoader
         val next = createImageLoader(httpClient = httpClient, registry = registry)
         this.imageLoader = next
+        AvifDecoder.onMemoryPressure = ::relieveMemoryPressure
         if (singletonRegistered.compareAndSet(false, true)) {
             SingletonImageLoader.setSafe { this.imageLoader ?: next }
         }
         previous?.shutdown()
+    }
+
+    fun relieveMemoryPressure() {
+        SkiaTileSourceCache.clear()
+        memoryCache.trimToSize(memoryCache.maxSize / ImageCacheConfig.MEMORY_CACHE_TRIM_DIVISOR)
+        ReaderCropRectCache.clear()
+        runCatching { Graphics.purgeAllCaches() }
+        synchronized(gcLock) {
+            pendingGc?.cancel(false)
+            pendingGc = null
+        }
+        lastGcAtNanos.set(System.nanoTime())
+        System.gc()
     }
 
     fun clearMemory() {
@@ -122,6 +141,7 @@ object DesktopCoil {
     }
 
     fun close() {
+        AvifDecoder.onMemoryPressure = null
         synchronized(gcLock) {
             pendingGc?.cancel(false)
             pendingGc = null

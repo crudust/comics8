@@ -2,6 +2,8 @@ package com.comics8.desktop.ui
 
 import coil3.ImageLoader
 import coil3.PlatformContext
+import coil3.asImage
+import coil3.decode.Decoder
 import coil3.memory.MemoryCache
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
@@ -29,9 +31,13 @@ import com.comics8.core.source.local.CoverThumbCache
 import com.comics8.core.source.local.ZipImageUri
 import com.comics8.desktop.ui.util.DesktopCoil
 import com.comics8.core.image.ImageCacheConfig
+import com.comics8.core.image.ImageDecodeOutOfMemoryException
 import com.comics8.core.image.ReaderDecodeSizing
+import com.comics8.desktop.ui.util.ReclaimingMemoryCache
 import com.comics8.shared.image.SkiaThumbEncoder
+import com.comics8.shared.image.buildComicsImageLoader
 import com.comics8.shared.image.readerImageSizing
+import org.jetbrains.skia.Bitmap
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
@@ -340,6 +346,126 @@ class DesktopImageCacheTest {
             assertThat(requested).containsExactly(origUrl, fb1, fb2, fb3).inOrder()
         } finally {
             loader.shutdown()
+        }
+    }
+
+    @Test
+    fun fallbackInterceptorDoesNotRetryOrEvictDiskCacheOnOutOfMemoryFailure() = runBlocking {
+        val unique = System.nanoTime()
+        val origUrl = "https://host-a.example/oom-$unique.avif"
+        val fbUrl = "https://host-b.example/oom-$unique.avif"
+        val requested = mutableListOf<String>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                requested += req.url.toString()
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(ONE_PIXEL_PNG.toResponseBody("image/png".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val tempRoot = createTempDirectory("desk-oom-test").toFile().apply { deleteOnExit() }
+        val diskCacheDir = File(tempRoot, "disk")
+        val loader = buildComicsImageLoader(
+            context = PlatformContext.INSTANCE,
+            httpClient = client,
+            coverThumbs = CoverThumbCache(File(tempRoot, "thumbs"), SkiaThumbEncoder),
+            readerCacheDir = File(tempRoot, "reader"),
+            diskCacheDir = diskCacheDir,
+            diskCacheMaxBytes = 8L * 1024L * 1024L,
+            memoryCache = MemoryCache.Builder().maxSizeBytes(8L * 1024L * 1024L).build(),
+            fallbacksProvider = { url -> if (url == origUrl) listOf(fbUrl) else emptyList() },
+            extraComponents = {
+                add(
+                    Decoder.Factory { _, _, _ ->
+                        Decoder { throw ImageDecodeOutOfMemoryException("oom", OutOfMemoryError("heap")) }
+                    },
+                )
+            },
+        )
+        try {
+            // Seed disk cache entry for origUrl and ensure OOM does not evict it or call fbUrl.
+            val diskCache = loader.diskCache!!
+            diskCache.openEditor(origUrl)!!.let { editor ->
+                diskCache.fileSystem.write(editor.data) { write(ONE_PIXEL_PNG) }
+                editor.commit()
+            }
+
+            val result = loader.execute(
+                ImageRequest.Builder(PlatformContext.INSTANCE)
+                    .data(origUrl)
+                    .build(),
+            )
+            assertThat(result).isInstanceOf(ErrorResult::class.java)
+            assertThat((result as ErrorResult).throwable).isInstanceOf(ImageDecodeOutOfMemoryException::class.java)
+            assertThat(requested).isEmpty()
+            diskCache.openSnapshot(origUrl).use { snapshot ->
+                assertThat(snapshot).isNotNull()
+            }
+        } finally {
+            loader.shutdown()
+        }
+    }
+
+    @Test
+    fun reclaimingMemoryCacheTriggersCallbackOnEvictionThresholdAndResetsCleanly() {
+        val delegate = MemoryCache.Builder()
+            .maxSizeBytes(1024L)
+            .weakReferencesEnabled(false)
+            .build()
+        var reclaimCalls = 0
+        val cache = ReclaimingMemoryCache(
+            delegate = delegate,
+            reclaimThresholdBytes = 500L,
+            onReclaimThresholdReached = { reclaimCalls++ },
+        )
+        val bitmaps = mutableListOf<Bitmap>()
+        fun newImageValue(): MemoryCache.Value {
+            val bmp = Bitmap().apply {
+                allocN32Pixels(10, 10)
+                setImmutable()
+            }
+            bitmaps += bmp
+            return MemoryCache.Value(bmp.asImage(shareable = true))
+        }
+        try {
+            val k1 = MemoryCache.Key("k1")
+            val k2 = MemoryCache.Key("k2")
+            val k3 = MemoryCache.Key("k3")
+            val k4 = MemoryCache.Key("k4")
+
+            cache[k1] = newImageValue() // size=400, evicted=0
+            cache[k2] = newImageValue() // size=800, evicted=0
+            assertThat(reclaimCalls).isEqualTo(0)
+
+            cache[k3] = newImageValue() // evicts k1 (400 < 500)
+            assertThat(reclaimCalls).isEqualTo(0)
+
+            cache[k4] = newImageValue() // evicts k2 (400 + 400 = 800 >= 500)
+            assertThat(reclaimCalls).isEqualTo(1)
+
+            // Overwrite k4 -> evicts previous 400 (< 500)
+            cache[k4] = newImageValue()
+            assertThat(reclaimCalls).isEqualTo(1)
+
+            // Remove k3 -> evicts 400 (400 + 400 >= 500)
+            assertThat(cache.remove(k3)).isTrue()
+            assertThat(reclaimCalls).isEqualTo(2)
+
+            // Partial eviction cleared before reaching threshold does not carry over
+            assertThat(cache.remove(k4)).isTrue() // 400 < 500
+            cache.clear()
+            cache[k1] = newImageValue()
+            assertThat(cache.remove(k1)).isTrue() // 400 < 500
+            assertThat(reclaimCalls).isEqualTo(2)
+        } finally {
+            cache.clear()
+            bitmaps.forEach { it.close() }
         }
     }
 

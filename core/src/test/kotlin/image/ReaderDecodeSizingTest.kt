@@ -13,6 +13,7 @@ class ReaderDecodeSizingTest {
             .isLessThan(ImageCacheConfig.THUMBNAIL_DISK_CACHE_MAX_BYTES)
         assertThat(ImageCacheConfig.THUMBNAIL_MAX_EDGE_PX).isEqualTo(480)
         assertThat(ImageCacheConfig.DESKTOP_MEMORY_CACHE_MAX_BYTES).isEqualTo(96L * 1024L * 1024L)
+        assertThat(ImageCacheConfig.DESKTOP_NATIVE_RECLAIM_EVICTION_BYTES).isEqualTo(64L * 1024L * 1024L)
         assertThat(ImageCacheConfig.DESKTOP_SKIA_CPU_RESOURCE_CACHE_MAX_BYTES).isEqualTo(16 * 1024 * 1024)
         assertThat(ImageCacheConfig.DESKTOP_SKIA_GPU_RESOURCE_CACHE_LIMIT_PROP).isEqualTo("32M")
         assertThat(ImageCacheConfig.MEMORY_CACHE_TRIM_DIVISOR).isEqualTo(4)

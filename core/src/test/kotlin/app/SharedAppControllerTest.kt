@@ -380,6 +380,41 @@ class SharedAppControllerTest {
     }
 
     @Test
+    fun switchingEpisodesOrExternalFilesWhileInReaderTrimsImageMemory() = runBlocking {
+        val loaded = withTimeout(5_000) { controller.state.first { it.items.isNotEmpty() } }
+        val series = loaded.items.first()
+        controller.openSeries(series)
+        val withEps = withTimeout(5_000) { controller.state.first { it.episodes.size == 2 } }
+
+        controller.openEpisode(withEps.episodes[0])
+        withTimeout(5_000) { controller.state.first { it.readerImages.isNotEmpty() } }
+        assertThat(trimImageMemoryCalls).isEqualTo(0)
+
+        // Switching directly to another episode in reader trims prior episode bitmaps
+        controller.openEpisode(withEps.episodes[1])
+        withTimeout(5_000) { controller.state.first { it.currentEpisode?.wrId == withEps.episodes[1].wrId } }
+        assertThat(trimImageMemoryCalls).isEqualTo(1)
+
+        // Re-opening the same episode does not redundantly trim
+        controller.openEpisode(withEps.episodes[1])
+        assertThat(trimImageMemoryCalls).isEqualTo(1)
+
+        // Opening an external file while in reader trims prior bitmaps
+        val ext1 = EpisodeItem("ext-1", "Ext 1", null, null, "file:///tmp/ext1.cbz")
+        controller.openExternalReaderSession(ext1) { listOf("https://example.com/1.jpg") }
+        withTimeout(5_000) { controller.state.first { it.currentEpisode?.wrId == "ext-1" } }
+        assertThat(trimImageMemoryCalls).isEqualTo(2)
+
+        val ext2 = EpisodeItem("ext-2", "Ext 2", null, null, "file:///tmp/ext2.cbz")
+        controller.openExternalReaderSession(ext2) { listOf("https://example.com/2.jpg") }
+        withTimeout(5_000) { controller.state.first { it.currentEpisode?.wrId == "ext-2" } }
+        assertThat(trimImageMemoryCalls).isEqualTo(3)
+
+        controller.closeReader()
+        assertThat(trimImageMemoryCalls).isEqualTo(4)
+    }
+
+    @Test
     fun readerDwellSyncRespectsDwellCooldownAndBackgroundFlush() = runBlocking {
         val deltaPayloads = CopyOnWriteArrayList<JSONObject>()
         val okClient = OkHttpClient.Builder()

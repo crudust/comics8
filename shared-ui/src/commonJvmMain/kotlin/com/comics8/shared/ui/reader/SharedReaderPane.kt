@@ -98,9 +98,6 @@ import com.comics8.shared.ui.image.ReaderImage
 import com.comics8.shared.ui.settings.ReaderSettingsPane
 import com.comics8.shared.ui.theme.LocalStrings
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -165,20 +162,16 @@ private fun PreloadReaderImagesEffect(
         val imageLoader = SingletonImageLoader.get(platformContext)
         val targets = currentResolveTargets().distinctBy { it.url }
         if (targets.isEmpty()) return@LaunchedEffect
-        coroutineScope {
-            targets.map { target ->
-                async {
-                    val result = imageLoader.execute(
-                        ImageRequest.Builder(platformContext)
-                            .data(target.url)
-                            .readerImageSizing(target.maxBitmapSize)
-                            .build(),
-                    )
-                    if (result is SuccessResult && result.image.width > 0 && result.image.height > 0) {
-                        currentOnDimensionsLoaded(target.imageIndex, result.image.width, result.image.height)
-                    }
-                }
-            }.awaitAll()
+        for (target in targets) {
+            val result = imageLoader.execute(
+                ImageRequest.Builder(platformContext)
+                    .data(target.url)
+                    .readerImageSizing(target.maxBitmapSize)
+                    .build(),
+            )
+            if (result is SuccessResult && result.image.width > 0 && result.image.height > 0) {
+                currentOnDimensionsLoaded(target.imageIndex, result.image.width, result.image.height)
+            }
         }
     }
 }

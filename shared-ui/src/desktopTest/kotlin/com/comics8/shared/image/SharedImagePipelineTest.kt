@@ -12,6 +12,7 @@ import coil3.request.SuccessResult
 import coil3.request.maxBitmapSize
 import coil3.size.Size
 import coil3.toUri
+import com.comics8.core.image.DecodedAvifBuffer
 import com.comics8.core.image.ImageCacheConfig
 import com.comics8.core.image.ReaderDecodeSizing
 import com.comics8.core.model.ImageTile
@@ -284,5 +285,54 @@ class SharedImagePipelineTest {
         assertThat(computeAvifSampleSize(7200, 10800, 1800, 2700)).isEqualTo(4)
         assertThat(computeAvifSampleSize(0, 1000, 500, 500)).isEqualTo(1)
         assertThat(computeAvifSampleSize(1000, 1000, 0, 500)).isEqualTo(1)
+    }
+
+    @Test
+    fun writeAvifToSkiaBitmapStreamsAcrossStripBoundariesAndSampling() {
+        val width = 10
+        val height = 70
+        val pixels = IntArray(width * height)
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                pixels[y * width + x] = when (y) {
+                    0 -> 0xFFFF1122.toInt() // opaque R=0xFF, G=0x11, B=0x22
+                    31 -> 0xFF334455.toInt() // strip 0 end
+                    32 -> 0xFF667788.toInt() // strip 1 start
+                    63 -> 0x80C86432.toInt() // alpha ~0.502, unpremul RGB (200, 100, 50)
+                    64 -> 0xFF12AB34.toInt() // trailing short strip start
+                    else -> 0xFFABCDEF.toInt()
+                }
+            }
+        }
+        val decoded = DecodedAvifBuffer(width, height, java.nio.IntBuffer.wrap(pixels))
+
+        writeAvifToSkiaBitmap(decoded, sample = 1).use { bmp ->
+            assertThat(bmp.width).isEqualTo(width)
+            assertThat(bmp.height).isEqualTo(height)
+            assertThat(bmp.isImmutable).isTrue()
+            assertThat(bmp.getColor(0, 0)).isEqualTo(0xFFFF1122.toInt())
+            assertThat(bmp.getColor(9, 31)).isEqualTo(0xFF334455.toInt())
+            assertThat(bmp.getColor(0, 32)).isEqualTo(0xFF667788.toInt())
+            assertThat(bmp.getColor(4, 64)).isEqualTo(0xFF12AB34.toInt())
+            assertThat(bmp.getColor(9, 69)).isEqualTo(0xFFABCDEF.toInt())
+
+            val semi = bmp.getColor(0, 63)
+            val a = (semi ushr 24) and 0xFF
+            val r = (semi ushr 16) and 0xFF
+            val g = (semi ushr 8) and 0xFF
+            val b = semi and 0xFF
+            assertThat(a).isWithin(2).of(0x80)
+            assertThat(r).isWithin(3).of(200)
+            assertThat(g).isWithin(3).of(100)
+            assertThat(b).isWithin(3).of(50)
+        }
+
+        writeAvifToSkiaBitmap(decoded, sample = 2).use { sampled ->
+            assertThat(sampled.width).isEqualTo(5)
+            assertThat(sampled.height).isEqualTo(35)
+            assertThat(sampled.getColor(0, 0)).isEqualTo(0xFFFF1122.toInt())
+            assertThat(sampled.getColor(0, 16)).isEqualTo(0xFF667788.toInt())
+            assertThat(sampled.getColor(2, 32)).isEqualTo(0xFF12AB34.toInt())
+        }
     }
 }

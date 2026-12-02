@@ -10,9 +10,11 @@ import coil3.request.CachePolicy
 import coil3.request.Options
 import com.comics8.core.image.AvifDecoder
 import com.comics8.core.image.DecodedAvifBuffer
+import com.comics8.core.image.isOutOfMemoryFailure
 import com.comics8.core.model.ImageTile
 import com.comics8.core.model.ReaderTiles
 import com.comics8.core.source.local.ThumbEncoder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -27,7 +29,6 @@ import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.SamplingMode
 import org.jetbrains.skia.Surface
-import java.nio.IntBuffer
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -69,52 +70,77 @@ object SkiaThumbEncoder : ThumbEncoder {
     }
 }
 
+private const val AVIF_STRIP_ROWS = 32
+
 fun decodeToSkiaImage(bytes: ByteArray): Image? =
     try {
         Image.makeFromEncoded(bytes)
-    } catch (_: Throwable) {
+    } catch (t: Throwable) {
+        if (t.isOutOfMemoryFailure() || t is VirtualMachineError) throw t
         decodeAvifToSkiaImage(bytes)
     }
 
 fun decodeAvifToSkiaImage(bytes: ByteArray): Image? =
-    AvifDecoder.decodeBuffer(bytes)?.let { decodedAvifToSkiaImage(it) }
+    AvifDecoder.decodeBuffer(bytes)?.let { decoded ->
+        writeAvifToSkiaBitmap(decoded).use { Image.makeFromBitmap(it) }
+    }
 
-private fun decodedAvifToSkiaImage(decoded: DecodedAvifBuffer, sample: Int = 1): Image {
+/**
+ * Streams AVIF ARGB pixels into a single native N32-premul Skia [Bitmap] in [AVIF_STRIP_ROWS]-row
+ * strips so Java heap usage stays bounded to a few kilobytes instead of duplicating the full frame.
+ */
+internal fun writeAvifToSkiaBitmap(decoded: DecodedAvifBuffer, sample: Int = 1): Bitmap {
     val step = sample.coerceAtLeast(1)
     val dstW = (decoded.width / step).coerceAtLeast(1)
     val dstH = (decoded.height / step).coerceAtLeast(1)
-    val rgba = argbToRgba(decoded.argbPixels, decoded.width, decoded.height, sample = step)
-    val info = ImageInfo(
-        width = dstW,
-        height = dstH,
-        colorType = ColorType.RGBA_8888,
-        alphaType = ColorAlphaType.UNPREMUL,
-    )
-    return Image.makeRaster(info, rgba, dstW * 4)
-}
-
-private fun argbToRgba(
-    argb: IntBuffer,
-    srcWidth: Int,
-    srcHeight: Int,
-    sample: Int,
-): ByteArray {
-    val buf = argb.slice()
-    val dstW = (srcWidth / sample).coerceAtLeast(1)
-    val dstH = (srcHeight / sample).coerceAtLeast(1)
-    val rgba = ByteArray(dstW * dstH * 4)
-    var dstIdx = 0
-    for (y in 0 until dstH) {
-        val srcRowOffset = (y * sample) * srcWidth
-        for (x in 0 until dstW) {
-            val pixel = buf.get(srcRowOffset + (x * sample))
-            rgba[dstIdx++] = ((pixel ushr 16) and 0xFF).toByte()
-            rgba[dstIdx++] = ((pixel ushr 8) and 0xFF).toByte()
-            rgba[dstIdx++] = (pixel and 0xFF).toByte()
-            rgba[dstIdx++] = ((pixel ushr 24) and 0xFF).toByte()
-        }
+    val dstBitmap = Bitmap()
+    if (!dstBitmap.allocPixels(ImageInfo.makeN32Premul(dstW, dstH))) {
+        dstBitmap.close()
+        error("Failed to allocate Skia bitmap (${dstW}x$dstH)")
     }
-    return rgba
+    try {
+        val buf = decoded.argbPixels.slice()
+        val stripMaxRows = minOf(AVIF_STRIP_ROWS, dstH)
+        val fullStripBytes = ByteArray(dstW * stripMaxRows * 4)
+        Canvas(dstBitmap).use { canvas ->
+            var stripY = 0
+            while (stripY < dstH) {
+                val rows = minOf(AVIF_STRIP_ROWS, dstH - stripY)
+                val stripBytes = if (rows == stripMaxRows) fullStripBytes else ByteArray(dstW * rows * 4)
+                var dstIdx = 0
+                for (localY in 0 until rows) {
+                    val srcRowOffset = ((stripY + localY) * step) * decoded.width
+                    for (x in 0 until dstW) {
+                        val pixel = buf.get(srcRowOffset + (x * step))
+                        stripBytes[dstIdx++] = ((pixel ushr 16) and 0xFF).toByte()
+                        stripBytes[dstIdx++] = ((pixel ushr 8) and 0xFF).toByte()
+                        stripBytes[dstIdx++] = (pixel and 0xFF).toByte()
+                        stripBytes[dstIdx++] = ((pixel ushr 24) and 0xFF).toByte()
+                    }
+                }
+                val stripInfo = ImageInfo(
+                    width = dstW,
+                    height = rows,
+                    colorType = ColorType.RGBA_8888,
+                    alphaType = ColorAlphaType.UNPREMUL,
+                )
+                Bitmap().use { stripBitmap ->
+                    if (!stripBitmap.installPixels(stripInfo, stripBytes, dstW * 4)) {
+                        error("Failed to install AVIF strip pixels (${dstW}x$rows)")
+                    }
+                    if (!canvas.writePixels(stripBitmap, 0, stripY)) {
+                        error("Failed to write AVIF strip pixels at y=$stripY")
+                    }
+                }
+                stripY += rows
+            }
+        }
+        dstBitmap.setImmutable()
+        return dstBitmap
+    } catch (t: Throwable) {
+        dstBitmap.close()
+        throw t
+    }
 }
 
 /**
@@ -358,39 +384,30 @@ class SkiaAvifCoilDecoder(
     override suspend fun decode(): DecodeResult {
         currentCoroutineContext().ensureActive()
         val bytes = source.source().use { it.readByteArray() }
-        val decoded = AvifDecoder.decodeBufferCancellable(bytes) ?: error("Failed to decode AVIF")
-
-        val (targetW, targetH) = computeTargetBitmapSize(decoded.width, decoded.height, options)
-        val inSampleSize = computeAvifSampleSize(decoded.width, decoded.height, targetW, targetH)
-        val sampledW = (decoded.width / inSampleSize).coerceAtLeast(1)
-        val sampledH = (decoded.height / inSampleSize).coerceAtLeast(1)
-        val bitmap = if (sampledW == targetW && sampledH == targetH) {
-            val rgba = argbToRgba(decoded.argbPixels, decoded.width, decoded.height, sample = inSampleSize)
-            val info = ImageInfo(
-                width = targetW,
-                height = targetH,
-                colorType = ColorType.RGBA_8888,
-                alphaType = ColorAlphaType.UNPREMUL,
+        return AvifDecoder.withDecodedBuffer(bytes) { decoded ->
+            val (targetW, targetH) = computeTargetBitmapSize(decoded.width, decoded.height, options)
+            val inSampleSize = computeAvifSampleSize(decoded.width, decoded.height, targetW, targetH)
+            val sampledW = (decoded.width / inSampleSize).coerceAtLeast(1)
+            val sampledH = (decoded.height / inSampleSize).coerceAtLeast(1)
+            val bitmap = if (sampledW == targetW && sampledH == targetH) {
+                writeAvifToSkiaBitmap(decoded, sample = inSampleSize)
+            } else {
+                writeAvifToSkiaBitmap(decoded, sample = inSampleSize).use { sampledBmp ->
+                    Image.makeFromBitmap(sampledBmp).use { src ->
+                        renderScaledSliceBitmap(
+                            src = src,
+                            srcRect = Rect.makeWH(src.width.toFloat(), src.height.toFloat()),
+                            targetWidth = targetW,
+                            targetHeight = targetH,
+                        )
+                    }
+                }
+            }
+            DecodeResult(
+                image = bitmap.asImage(shareable = true),
+                isSampled = targetW < decoded.width || targetH < decoded.height,
             )
-            Bitmap().apply {
-                allocPixels(info)
-                installPixels(info, rgba, targetW * 4)
-                setImmutable()
-            }
-        } else {
-            decodedAvifToSkiaImage(decoded, sample = inSampleSize).use { src ->
-                renderScaledSliceBitmap(
-                    src = src,
-                    srcRect = Rect.makeWH(src.width.toFloat(), src.height.toFloat()),
-                    targetWidth = targetW,
-                    targetHeight = targetH,
-                )
-            }
-        }
-        return DecodeResult(
-            image = bitmap.asImage(shareable = true),
-            isSampled = targetW < decoded.width || targetH < decoded.height,
-        )
+        } ?: error("Failed to decode AVIF")
     }
 
     class Factory : Decoder.Factory {
@@ -431,8 +448,13 @@ class SkiaReaderTileDecoder(
                 val bytes = source.source().use { it.readByteArray() }
                 try {
                     Image.makeFromEncoded(bytes)
-                } catch (_: Throwable) {
-                    AvifDecoder.decodeBufferCancellable(bytes)?.let { decodedAvifToSkiaImage(it) }
+                } catch (t: Throwable) {
+                    if (t is CancellationException || t.isOutOfMemoryFailure() || t is VirtualMachineError) {
+                        throw t
+                    }
+                    AvifDecoder.withDecodedBuffer(bytes) { decoded ->
+                        writeAvifToSkiaBitmap(decoded).use { Image.makeFromBitmap(it) }
+                    }
                 } ?: error("Failed to decode image slice")
             },
         ) { src ->

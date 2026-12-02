@@ -9,13 +9,15 @@ import coil3.network.httpHeaders
 import coil3.request.ErrorResult
 import coil3.request.ImageResult
 import coil3.request.SuccessResult
+import com.comics8.core.image.isOutOfMemoryFailure
 import com.comics8.core.network.ComicImageInterceptor
 import java.io.IOException
 
 /**
  * Retries alternate image URLs when the primary HTTP response returned bytes that failed to decode
  * (for example, an HTML error page or corrupt payload served with HTTP 200). Network/HTTP errors
- * are left to [ComicImageInterceptor], which enforces the auto vs manual-retry policy.
+ * are left to [ComicImageInterceptor], which enforces the auto vs manual-retry policy, and
+ * out-of-memory failures are never retried across fallback hosts.
  */
 class FallbackImageInterceptor(
     private val fallbacksProvider: (String) -> List<String>,
@@ -25,7 +27,12 @@ class FallbackImageInterceptor(
         val result = chain.proceed()
         if (result !is ErrorResult) return result
         if (chain.request.extras[IsFallbackAttemptKey] == true) return result
-        if (result.throwable is IOException || result.throwable is HttpException) return result
+        if (result.throwable is IOException ||
+            result.throwable is HttpException ||
+            result.throwable.isOutOfMemoryFailure()
+        ) {
+            return result
+        }
 
         val originalUrl = when (val data = chain.request.data) {
             is String -> data

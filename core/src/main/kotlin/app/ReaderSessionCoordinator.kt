@@ -81,6 +81,9 @@ internal class ReaderSessionCoordinator(
         pageDwellSyncJob = null
         controller.browseSearch.cancelEpisodeJob()
         val current = state.value
+        if (current.screen == AppScreen.Reader && current.currentEpisode?.wrId != episode.wrId) {
+            platform.trimImageMemory()
+        }
         val series = current.series
         if (series != null) {
             controller.browseSearch.lastViewedSeries = series
@@ -198,6 +201,9 @@ internal class ReaderSessionCoordinator(
         resolveImages: suspend () -> List<String>,
     ) {
         val current = state.value
+        if (current.screen == AppScreen.Reader && current.currentEpisode?.wrId != episode.wrId) {
+            platform.trimImageMemory()
+        }
         if (externalReaderSession == null) {
             if (current.screen == AppScreen.Reader) {
                 flushPendingPageSave(triggerPushAfterSave = true)
