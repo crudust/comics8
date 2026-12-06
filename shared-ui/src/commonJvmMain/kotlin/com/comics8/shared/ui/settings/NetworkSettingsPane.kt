@@ -1,23 +1,14 @@
 package com.comics8.shared.ui.settings
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import com.comics8.shared.ui.icons.Language
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,6 +23,13 @@ import androidx.compose.ui.unit.dp
 import com.comics8.core.app.AppUiState
 import com.comics8.core.app.SharedAppController
 import com.comics8.core.model.ProxyType
+import com.comics8.shared.ui.components.AppDivider
+import com.comics8.shared.ui.components.AppFilterChip
+import com.comics8.shared.ui.components.AppOutlinedTextField
+import com.comics8.shared.ui.components.AppRadioOptionRow
+import com.comics8.shared.ui.components.AppSecondaryButton
+import com.comics8.shared.ui.icons.Language
+import com.comics8.shared.ui.theme.AppTheme
 import com.comics8.shared.ui.theme.LocalStrings
 
 @Composable
@@ -53,100 +51,41 @@ fun NetworkSettingsPane(
     ) {
         SectionTitle(title = strings.sectionNetwork, icon = Icons.Default.Language)
 
-        SettingCard {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { controller.setProxyType(ProxyType.DIRECT) },
-            ) {
-                RadioButton(
-                    selected = net.proxyType == ProxyType.DIRECT,
-                    onClick = { controller.setProxyType(ProxyType.DIRECT) },
-                )
-                Spacer(Modifier.width(8.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = strings.labelProxyDirect,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = strings.descProxyDirect,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+        SettingCard(spacedBy = 8.dp) {
+            AppRadioOptionRow(
+                title = strings.labelProxyDirect,
+                subtitle = strings.descProxyDirect,
+                selected = net.proxyType == ProxyType.DIRECT,
+                onClick = { controller.setProxyType(ProxyType.DIRECT) },
+            )
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+            AppDivider()
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { controller.setProxyType(ProxyType.SERVER) },
-            ) {
-                RadioButton(
-                    selected = net.proxyType == ProxyType.SERVER,
-                    onClick = { controller.setProxyType(ProxyType.SERVER) },
-                )
-                Spacer(Modifier.width(8.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = strings.labelProxyServer,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = strings.descProxyServer,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+            AppRadioOptionRow(
+                title = strings.labelProxyServer,
+                subtitle = strings.descProxyServer,
+                selected = net.proxyType == ProxyType.SERVER,
+                onClick = { controller.setProxyType(ProxyType.SERVER) },
+            )
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+            AppDivider()
 
             val isCustom = net.proxyType == ProxyType.CUSTOM_HTTP || net.proxyType == ProxyType.CUSTOM_SOCKS
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        if (!isCustom) controller.setProxyType(ProxyType.CUSTOM_HTTP)
-                    },
-            ) {
-                RadioButton(
-                    selected = isCustom,
-                    onClick = {
-                        if (!isCustom) controller.setProxyType(ProxyType.CUSTOM_HTTP)
-                    },
-                )
-                Spacer(Modifier.width(8.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = strings.labelProxyCustom,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = strings.descProxyCustom,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+            AppRadioOptionRow(
+                title = strings.labelProxyCustom,
+                subtitle = strings.descProxyCustom,
+                selected = isCustom,
+                onClick = {
+                    if (!isCustom) controller.setProxyType(ProxyType.CUSTOM_HTTP)
+                },
+            )
 
             if (isCustom) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 8.dp, bottom = 4.dp),
+                        .padding(top = 4.dp, bottom = 4.dp),
                 ) {
                     Text(
                         text = strings.labelProxyProtocol,
@@ -157,15 +96,15 @@ fun NetworkSettingsPane(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        FilterChip(
+                        AppFilterChip(
                             selected = net.proxyType == ProxyType.CUSTOM_HTTP,
                             onClick = { controller.setProxyType(ProxyType.CUSTOM_HTTP) },
-                            label = { Text("HTTP") },
+                            label = "HTTP",
                         )
-                        FilterChip(
+                        AppFilterChip(
                             selected = net.proxyType == ProxyType.CUSTOM_SOCKS,
                             onClick = { controller.setProxyType(ProxyType.CUSTOM_SOCKS) },
-                            label = { Text("SOCKS5") },
+                            label = "SOCKS5",
                         )
                     }
 
@@ -173,7 +112,7 @@ fun NetworkSettingsPane(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        OutlinedTextField(
+                        AppOutlinedTextField(
                             value = customHost,
                             onValueChange = {
                                 customHost = it
@@ -185,7 +124,7 @@ fun NetworkSettingsPane(
                             singleLine = true,
                             modifier = Modifier.weight(2f),
                         )
-                        OutlinedTextField(
+                        AppOutlinedTextField(
                             value = customPort,
                             onValueChange = {
                                 customPort = it.filter { c -> c.isDigit() }
@@ -205,7 +144,7 @@ fun NetworkSettingsPane(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        OutlinedTextField(
+                        AppOutlinedTextField(
                             value = customUser,
                             onValueChange = {
                                 customUser = it
@@ -215,7 +154,7 @@ fun NetworkSettingsPane(
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
-                        OutlinedTextField(
+                        AppOutlinedTextField(
                             value = customPass,
                             onValueChange = {
                                 customPass = it
@@ -230,7 +169,7 @@ fun NetworkSettingsPane(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+            AppDivider()
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -257,13 +196,13 @@ fun NetworkSettingsPane(
                         )
                     }
                 }
-                OutlinedButton(
+                AppSecondaryButton(
                     onClick = { controller.testProxyConnection(strings) },
                     enabled = !state.proxyTesting,
                 ) {
                     if (state.proxyTesting) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(AppTheme.dimens.buttonIconSize),
                             strokeWidth = 2.dp,
                         )
                     } else {

@@ -21,36 +21,18 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import com.comics8.shared.ui.icons.MenuBook
 import androidx.compose.material.icons.filled.ArrowDropDown
-import com.comics8.shared.ui.icons.AutoAwesome
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import com.comics8.shared.ui.icons.ContentCut
-import com.comics8.shared.ui.icons.Description
-import com.comics8.shared.ui.icons.Download
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
-import com.comics8.shared.ui.icons.Storage
-import com.comics8.shared.ui.icons.SwapVert
-import com.comics8.shared.ui.icons.SystemUpdate
 import androidx.compose.material.icons.outlined.Delete
-import com.comics8.shared.ui.icons.History
-import com.comics8.shared.ui.icons.StarBorder
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -73,10 +55,10 @@ import androidx.compose.ui.unit.dp
 import com.comics8.core.app.AppScreen
 import com.comics8.core.app.AppUiState
 import com.comics8.core.app.SharedAppController
+import com.comics8.core.i18n.displayLabel
 import com.comics8.core.i18n.displaySearchPlaceholder
 import com.comics8.core.i18n.displaySourceTitle
 import com.comics8.core.i18n.displayTitle
-import com.comics8.core.i18n.displayLabel
 import com.comics8.core.i18n.getSourceOrNull
 import com.comics8.core.model.EpisodeSortOrder
 import com.comics8.core.model.ReadDirection
@@ -84,8 +66,18 @@ import com.comics8.core.model.ViewMode
 import com.comics8.core.source.ComicSource
 import com.comics8.core.source.SourceType
 import com.comics8.core.source.resolveSourceType
+import com.comics8.shared.ui.icons.AutoAwesome
+import com.comics8.shared.ui.icons.ContentCut
+import com.comics8.shared.ui.icons.Description
+import com.comics8.shared.ui.icons.Download
+import com.comics8.shared.ui.icons.History
+import com.comics8.shared.ui.icons.MenuBook
+import com.comics8.shared.ui.icons.StarBorder
+import com.comics8.shared.ui.icons.Storage
+import com.comics8.shared.ui.icons.SwapVert
+import com.comics8.shared.ui.icons.SystemUpdate
+import com.comics8.shared.ui.theme.AppTheme
 import com.comics8.shared.ui.theme.LocalStrings
-import com.comics8.shared.ui.theme.MonochromeTheme
 
 @Composable
 fun TopBar(
@@ -101,13 +93,8 @@ fun TopBar(
             .fillMaxWidth()
             .then(
                 if (inOverlay) {
-                    val overlayBg = if (compactMode) {
-                        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.95f)
-                    } else {
-                        MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
-                    }
                     Modifier
-                        .background(overlayBg)
+                        .background(AppTheme.colors.overlayBar)
                         .then(if (compactMode) Modifier.statusBarsPadding() else Modifier)
                 } else {
                     Modifier
@@ -207,9 +194,9 @@ fun TopBar(
                 val hist = state.seriesHistory
                 val buttonPadding = PaddingValues(horizontal = if (compactMode) 8.dp else 10.dp, vertical = 4.dp)
                 val iconGap = if (compactMode) 2.dp else 4.dp
-                TextButton(
+                AppTextButton(
                     onClick = if (hist != null) controller::resumeSeries else controller::openFirstEpisode,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = AppTheme.shapes.compactControl,
                     contentPadding = buttonPadding,
                 ) {
                     Icon(
@@ -245,7 +232,7 @@ fun TopBar(
                             contentDescription = strings.actionSortEpisodes,
                         )
                     }
-                    DropdownMenu(
+                    StyledDropdownMenu(
                         expanded = showSortMenu,
                         onDismissRequest = { showSortMenu = false },
                     ) {
@@ -257,19 +244,9 @@ fun TopBar(
                             EpisodeSortOrder.DATE_ASC to strings.sortDateAsc,
                         )
                         sortEntries.forEach { (order, orderLabel) ->
-                            DropdownMenuItem(
-                                text = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Text(orderLabel)
-                                        if (state.episodeSortOrder == order) {
-                                            Spacer(Modifier.width(8.dp))
-                                            Icon(Icons.Default.Check, contentDescription = null, Modifier.size(16.dp))
-                                        }
-                                    }
-                                },
+                            StyledDropdownMenuItem(
+                                text = orderLabel,
+                                selected = state.episodeSortOrder == order,
                                 onClick = {
                                     controller.setEpisodeSortOrder(order)
                                     showSortMenu = false
@@ -286,7 +263,7 @@ fun TopBar(
                         imageVector = if (state.seriesFavorited) Icons.Filled.Star else Icons.Outlined.StarBorder,
                         contentDescription = if (state.seriesFavorited) strings.actionRemoveFavorite else strings.actionAddFavorite,
                         tint = if (state.seriesFavorited) {
-                            MonochromeTheme.Gold
+                            AppTheme.colors.favorite
                         } else {
                             MaterialTheme.colorScheme.onBackground
                         },
@@ -314,8 +291,8 @@ fun TopBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                        .clip(AppTheme.shapes.compactControl)
+                        .background(AppTheme.colors.cardSurfaceSubtle)
                         .padding(2.dp),
                 ) {
                     val viewModeEntries = listOf(
@@ -355,8 +332,8 @@ fun TopBar(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                            .clip(AppTheme.shapes.compactControl)
+                            .background(AppTheme.colors.cardSurfaceSubtle)
                             .padding(2.dp),
                     ) {
                         val rtlLabel = if (compactMode) "RL" else strings.readDirectionRTLShort
@@ -428,15 +405,10 @@ fun TopBar(
                 ) {
                     catalogsList.forEach { tab ->
                         val isSelected = !state.isSearch && state.tab == tab
-                        FilterChip(
+                        AppFilterChip(
                             selected = isSelected,
                             onClick = { controller.selectTab(tab) },
-                            label = { Text(tab.displayLabel(strings), fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal) },
-                            shape = RoundedCornerShape(10.dp),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                            ),
+                            label = tab.displayLabel(strings),
                         )
                     }
                 }
@@ -470,10 +442,9 @@ fun SearchBar(
         }
     }
     Column(modifier = modifier.fillMaxWidth()) {
-        OutlinedTextField(
+        AppOutlinedTextField(
             value = state.searchInput,
             onValueChange = controller::updateSearchInput,
-            shape = RoundedCornerShape(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 4.dp)
@@ -534,7 +505,7 @@ private fun ViewModeChip(
 ) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(AppTheme.shapes.badge)
             .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -568,7 +539,7 @@ private fun ReaderOptionChip(
 ) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(AppTheme.shapes.badge)
             .background(if (selected) selectedContainer else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = if (compact) 6.dp else 4.dp),
@@ -603,7 +574,7 @@ private fun SourceTitleDropdown(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
+                .clip(AppTheme.shapes.compactControl)
                 .clickable { expanded = true }
                 .padding(horizontal = 4.dp, vertical = 2.dp),
         ) {
@@ -635,69 +606,32 @@ private fun SourceTitleDropdown(
             if (sources.isNotEmpty()) {
                 sources.forEach { source ->
                     val isSelected = source.id == activeSourceId
-                    val itemIcon = source.resolveSourceType().icon()
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = source.displayTitle(strings),
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = itemIcon,
-                                contentDescription = null,
-                                tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        },
-                        trailingIcon = if (isSelected) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = strings.labelSelected,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        } else null,
+                    StyledDropdownMenuItem(
+                        text = source.displayTitle(strings),
+                        selected = isSelected,
+                        leadingIcon = source.resolveSourceType().icon(),
+                        selectedContentDescription = strings.labelSelected,
                         onClick = {
                             onSelect(source.id)
                             expanded = false
                         },
                     )
                 }
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
-                    modifier = Modifier.padding(vertical = 4.dp),
-                )
+                AppDivider(modifier = Modifier.padding(vertical = 4.dp))
             }
-            DropdownMenuItem(
-                text = { Text(strings.navSourceManager) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Storage,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(18.dp),
-                    )
-                },
+            StyledDropdownMenuItem(
+                text = strings.navSourceManager,
+                selected = false,
+                leadingIcon = Icons.Default.Storage,
                 onClick = {
                     expanded = false
                     onOpenSourceManager()
                 },
             )
-            DropdownMenuItem(
-                text = { Text(strings.navSettings) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Settings,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(18.dp),
-                    )
-                },
+            StyledDropdownMenuItem(
+                text = strings.navSettings,
+                selected = false,
+                leadingIcon = Icons.Default.Settings,
                 onClick = {
                     expanded = false
                     onOpenSettings()

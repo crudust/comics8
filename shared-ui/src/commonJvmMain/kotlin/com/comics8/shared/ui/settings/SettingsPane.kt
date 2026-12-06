@@ -5,24 +5,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import com.comics8.shared.ui.icons.MenuBook
-import com.comics8.shared.ui.icons.CloudSync
 import androidx.compose.material.icons.filled.Info
-import com.comics8.shared.ui.icons.Language
 import androidx.compose.material.icons.filled.Notifications
-import com.comics8.shared.ui.icons.Public
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.comics8.core.app.AppUiState
 import com.comics8.core.app.SettingsCategory
@@ -31,9 +17,13 @@ import com.comics8.core.i18n.AppLanguage
 import com.comics8.core.i18n.displayLabel
 import com.comics8.core.i18n.displayShortLabel
 import com.comics8.shared.ui.PlatformBackHandler
+import com.comics8.shared.ui.components.AppSubScreenScaffold
+import com.comics8.shared.ui.icons.CloudSync
+import com.comics8.shared.ui.icons.Language
+import com.comics8.shared.ui.icons.MenuBook
+import com.comics8.shared.ui.icons.Public
 import com.comics8.shared.ui.theme.LocalStrings
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsPane(
     state: AppUiState,
@@ -62,33 +52,10 @@ fun SettingsPane(
         SettingsCategory.ABOUT -> strings.sectionAppInfoAndAbout
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = titleText,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = controller::closeSettings) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = strings.actionGoBack,
-                            tint = MaterialTheme.colorScheme.onBackground,
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-            )
-        },
-        containerColor = MaterialTheme.colorScheme.background,
-        modifier = modifier.fillMaxSize(),
+    AppSubScreenScaffold(
+        title = titleText,
+        onBack = controller::closeSettings,
+        modifier = modifier,
     ) { innerPadding ->
         LazyColumn(
             contentPadding = PaddingValues(

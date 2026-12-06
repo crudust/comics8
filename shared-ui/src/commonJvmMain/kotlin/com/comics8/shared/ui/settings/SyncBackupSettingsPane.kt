@@ -13,30 +13,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import com.comics8.shared.ui.icons.CloudSync
-import com.comics8.shared.ui.icons.ContentCopy
-import com.comics8.shared.ui.icons.Devices
-import com.comics8.shared.ui.icons.ExpandLess
-import com.comics8.shared.ui.icons.ExpandMore
-import com.comics8.shared.ui.icons.FileDownload
-import com.comics8.shared.ui.icons.FileUpload
-import com.comics8.shared.ui.icons.Key
 import androidx.compose.material.icons.filled.Refresh
-import com.comics8.shared.ui.icons.Save
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +35,24 @@ import androidx.compose.ui.unit.dp
 import com.comics8.core.app.AppUiState
 import com.comics8.core.app.SharedAppController
 import com.comics8.shared.ui.LocalPlatformUiBridge
+import com.comics8.shared.ui.components.AppBannerTone
+import com.comics8.shared.ui.components.AppDivider
+import com.comics8.shared.ui.components.AppPrimaryButton
+import com.comics8.shared.ui.components.AppSecondaryButton
+import com.comics8.shared.ui.components.AppStatusBanner
+import com.comics8.shared.ui.components.AppSwitchRow
+import com.comics8.shared.ui.components.AppTextButton
+import com.comics8.shared.ui.components.AppTonalButton
+import com.comics8.shared.ui.icons.CloudSync
+import com.comics8.shared.ui.icons.ContentCopy
+import com.comics8.shared.ui.icons.Devices
+import com.comics8.shared.ui.icons.ExpandLess
+import com.comics8.shared.ui.icons.ExpandMore
+import com.comics8.shared.ui.icons.FileDownload
+import com.comics8.shared.ui.icons.FileUpload
+import com.comics8.shared.ui.icons.Key
+import com.comics8.shared.ui.icons.Save
+import com.comics8.shared.ui.theme.AppTheme
 import com.comics8.shared.ui.theme.LocalStrings
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -97,7 +99,7 @@ fun SyncBackupSettingsPane(
                         Box(
                             modifier = Modifier
                                 .size(8.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .clip(CircleShape)
                                 .background(
                                     if (syncState.isSyncing) MaterialTheme.colorScheme.primary
                                     else MaterialTheme.colorScheme.tertiary,
@@ -119,18 +121,13 @@ fun SyncBackupSettingsPane(
                     )
                 }
 
-                Button(
+                AppPrimaryButton(
                     onClick = { controller.syncNow() },
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
                     enabled = !syncState.isSyncing,
                 ) {
                     if (syncState.isSyncing) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(AppTheme.dimens.buttonIconSize),
                             strokeWidth = 2.dp,
                             color = MaterialTheme.colorScheme.onPrimary,
                         )
@@ -140,7 +137,7 @@ fun SyncBackupSettingsPane(
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(AppTheme.dimens.buttonIconSize),
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(strings.actionSyncNow, fontWeight = FontWeight.Bold)
@@ -150,9 +147,8 @@ fun SyncBackupSettingsPane(
 
             Spacer(Modifier.height(14.dp))
 
-            FilledTonalButton(
+            AppTonalButton(
                 onClick = { showPairingCodeDialog = true },
-                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Icon(
@@ -169,9 +165,8 @@ fun SyncBackupSettingsPane(
 
             Spacer(Modifier.height(8.dp))
 
-            OutlinedButton(
+            AppSecondaryButton(
                 onClick = { showConnectDialog = true },
-                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Icon(
@@ -187,34 +182,18 @@ fun SyncBackupSettingsPane(
             }
 
             Spacer(Modifier.height(14.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+            AppDivider()
             Spacer(Modifier.height(14.dp))
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = strings.labelAutoSync,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = strings.descAutoSync,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = syncState.autoSyncEnabled,
-                    onCheckedChange = { controller.toggleAutoSync(it) },
-                )
-            }
+            AppSwitchRow(
+                title = strings.labelAutoSync,
+                subtitle = strings.descAutoSync,
+                checked = syncState.autoSyncEnabled,
+                onCheckedChange = { controller.toggleAutoSync(it) },
+            )
 
             Spacer(Modifier.height(10.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+            AppDivider()
             Spacer(Modifier.height(10.dp))
 
             Row(
@@ -244,12 +223,12 @@ fun SyncBackupSettingsPane(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.background.copy(alpha = 0.6f))
+                        .clip(AppTheme.shapes.compactControl)
+                        .background(AppTheme.colors.fieldBackground)
                         .border(
-                            width = 1.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
-                            shape = RoundedCornerShape(8.dp),
+                            width = AppTheme.dimens.borderWidth,
+                            color = AppTheme.colors.borderDefault,
+                            shape = AppTheme.shapes.compactControl,
                         )
                         .padding(10.dp),
                 ) {
@@ -291,7 +270,7 @@ fun SyncBackupSettingsPane(
                             horizontalArrangement = Arrangement.End,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            TextButton(onClick = { controller.generateNewSyncKey() }) {
+                            AppTextButton(onClick = { controller.generateNewSyncKey() }) {
                                 Text(strings.actionReissueMasterKey, style = MaterialTheme.typography.labelSmall)
                             }
                         }
@@ -315,7 +294,7 @@ fun SyncBackupSettingsPane(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                FilledTonalButton(
+                AppTonalButton(
                     onClick = {
                         onExportBackup { success, msg ->
                             isBackupSuccess = success
@@ -323,7 +302,6 @@ fun SyncBackupSettingsPane(
                             bridge.showToast(msg)
                         }
                     },
-                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(
@@ -335,7 +313,7 @@ fun SyncBackupSettingsPane(
                     Text(strings.actionExportBackup)
                 }
 
-                OutlinedButton(
+                AppSecondaryButton(
                     onClick = {
                         onImportBackup { success, msg ->
                             isBackupSuccess = success
@@ -343,7 +321,6 @@ fun SyncBackupSettingsPane(
                             bridge.showToast(msg)
                         }
                     },
-                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(
@@ -359,26 +336,10 @@ fun SyncBackupSettingsPane(
             val statusMsg = backupStatusMessage
             if (statusMsg != null) {
                 Spacer(Modifier.height(12.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(
-                            if (isBackupSuccess) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                            else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
-                        )
-                        .padding(10.dp),
-                ) {
-                    Text(
-                        text = statusMsg,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isBackupSuccess) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        },
-                    )
-                }
+                AppStatusBanner(
+                    message = statusMsg,
+                    tone = if (isBackupSuccess) AppBannerTone.INFO else AppBannerTone.ERROR,
+                )
             }
         }
     }

@@ -1,9 +1,6 @@
 package com.comics8.shared.ui.history
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,24 +14,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import com.comics8.shared.ui.icons.MenuBook
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,10 +32,16 @@ import com.comics8.core.app.AppUiState
 import com.comics8.core.app.SharedAppController
 import com.comics8.core.i18n.formatRelativeTime
 import com.comics8.core.storage.ReadHistoryRecord
-import com.comics8.shared.ui.components.Badge
+import com.comics8.shared.ui.components.AppBadge
+import com.comics8.shared.ui.components.AppBadgeTone
+import com.comics8.shared.ui.components.AppButtonVariant
+import com.comics8.shared.ui.components.AppCard
+import com.comics8.shared.ui.components.AppCompactButton
 import com.comics8.shared.ui.components.EmptySourcePane
 import com.comics8.shared.ui.components.ErrorPane
 import com.comics8.shared.ui.components.LoadingPane
+import com.comics8.shared.ui.icons.MenuBook
+import com.comics8.shared.ui.theme.AppTheme
 import com.comics8.shared.ui.theme.LocalStrings
 
 @Composable
@@ -112,16 +108,10 @@ fun HistoryItemCard(
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        modifier = modifier
-            .fillMaxWidth()
-            .border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
-                shape = RoundedCornerShape(12.dp),
-            ),
+    AppCard(
+        containerColor = AppTheme.colors.cardSurfaceSubtle,
+        borderColor = AppTheme.colors.borderSubtle,
+        modifier = modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier
@@ -142,22 +132,13 @@ fun HistoryItemCard(
                 )
                 if (item.hasNew) {
                     Spacer(Modifier.width(6.dp))
-                    Badge("NEW")
+                    AppBadge("NEW")
                 }
                 Spacer(Modifier.width(6.dp))
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                ) {
-                    Text(
-                        text = progressText,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                }
+                AppBadge(
+                    text = progressText,
+                    tone = AppBadgeTone.TONAL,
+                )
             }
 
             Spacer(Modifier.height(8.dp))
@@ -177,51 +158,23 @@ fun HistoryItemCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    FilledTonalButton(
+                    AppCompactButton(
                         onClick = onOpenSeries,
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        modifier = Modifier.height(32.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.MenuBook,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Spacer(Modifier.width(3.dp))
-                        Text(
-                            text = strings.actionTableOfContents,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
+                        label = strings.actionTableOfContents,
+                        icon = Icons.AutoMirrored.Filled.MenuBook,
+                        variant = AppButtonVariant.TONAL,
+                    )
 
-                    Button(
+                    AppCompactButton(
                         onClick = onContinue,
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                        modifier = Modifier.height(32.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Spacer(Modifier.width(3.dp))
-                        Text(
-                            text = strings.actionResume,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
+                        label = strings.actionResume,
+                        icon = Icons.Default.PlayArrow,
+                        variant = AppButtonVariant.PRIMARY,
+                    )
 
                     IconButton(
                         onClick = onDelete,
-                        modifier = Modifier.size(32.dp),
+                        modifier = Modifier.size(AppTheme.dimens.compactButtonHeight),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Delete,

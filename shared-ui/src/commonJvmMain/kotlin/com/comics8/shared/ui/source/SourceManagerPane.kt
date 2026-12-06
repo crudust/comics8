@@ -23,26 +23,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import com.comics8.shared.ui.icons.ArrowForwardIos
 import androidx.compose.material.icons.filled.Add
-import com.comics8.shared.ui.icons.DragHandle
-import com.comics8.shared.ui.icons.Public
-import com.comics8.shared.ui.icons.Storage
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,7 +45,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.zIndex
 import com.comics8.core.app.AppUiState
 import com.comics8.core.app.SharedAppController
@@ -72,13 +55,24 @@ import com.comics8.core.source.SourceType
 import com.comics8.core.source.WorkId
 import com.comics8.core.source.network.NetworkLibrarySource
 import com.comics8.core.source.resolveSourceType
-import com.comics8.shared.ui.components.icon
 import com.comics8.shared.ui.PlatformBackHandler
+import com.comics8.shared.ui.components.AppButtonVariant
+import com.comics8.shared.ui.components.AppCard
+import com.comics8.shared.ui.components.AppCompactButton
+import com.comics8.shared.ui.components.AppDialog
+import com.comics8.shared.ui.components.AppDivider
+import com.comics8.shared.ui.components.AppSecondaryButton
+import com.comics8.shared.ui.components.AppSubScreenScaffold
+import com.comics8.shared.ui.components.icon
+import com.comics8.shared.ui.icons.ArrowForwardIos
+import com.comics8.shared.ui.icons.DragHandle
+import com.comics8.shared.ui.icons.Public
+import com.comics8.shared.ui.icons.Storage
 import com.comics8.shared.ui.settings.SectionTitle
+import com.comics8.shared.ui.theme.AppTheme
 import com.comics8.shared.ui.theme.LocalStrings
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SourceManagerPane(
     state: AppUiState,
@@ -120,57 +114,19 @@ fun SourceManagerPane(
     val networkStorageSources = storageSources.filterNot { it == localSource }
     val onlineSources = sources.filterNot { it.resolveSourceType().isStorage }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = strings.navSourceManager,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = controller::closeSourceManager) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = strings.actionGoBack,
-                            tint = MaterialTheme.colorScheme.onBackground,
-                        )
-                    }
-                },
-                actions = {
-                    Button(
-                        onClick = { showAddOptions = true },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.padding(end = 8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = strings.actionAddSource,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
+    AppSubScreenScaffold(
+        title = strings.navSourceManager,
+        onBack = controller::closeSourceManager,
+        actions = {
+            AppCompactButton(
+                onClick = { showAddOptions = true },
+                label = strings.actionAddSource,
+                icon = Icons.Default.Add,
+                variant = AppButtonVariant.PRIMARY,
+                modifier = Modifier.padding(end = 8.dp),
             )
         },
-        containerColor = MaterialTheme.colorScheme.background,
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier,
     ) { innerPadding ->
         LazyColumn(
             contentPadding = PaddingValues(
@@ -419,17 +375,12 @@ private fun SourceItemCard(
     isDragging: Boolean = false,
 ) {
     val strings = LocalStrings.current
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (isDragging) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.95f) else MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(
-            width = if (isDragging) 1.5.dp else 1.dp,
-            color = if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
+    AppCard(
+        containerColor = if (isDragging) AppTheme.colors.cardSurface.copy(alpha = 0.95f) else AppTheme.colors.cardSurface,
+        borderColor = if (isDragging) MaterialTheme.colorScheme.primary else AppTheme.colors.borderDefault,
+        borderWidth = if (isDragging) AppTheme.dimens.selectedBorderWidth else AppTheme.dimens.borderWidth,
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -468,12 +419,12 @@ private fun SourceItemCard(
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(AppTheme.shapes.control)
                     .background(MaterialTheme.colorScheme.primaryContainer)
                     .border(
-                        width = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                        shape = RoundedCornerShape(10.dp),
+                        width = AppTheme.dimens.borderWidth,
+                        color = AppTheme.colors.borderDefault,
+                        shape = AppTheme.shapes.control,
                     ),
                 contentAlignment = Alignment.Center,
             ) {
@@ -524,35 +475,30 @@ private fun EmptySectionCard(
     actionText: String? = null,
     onAction: (() -> Unit)? = null,
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-            .border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                shape = RoundedCornerShape(12.dp),
-            )
-            .padding(20.dp),
-        contentAlignment = Alignment.Center,
+    AppCard(
+        containerColor = AppTheme.colors.cardSurfaceSubtle,
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = text,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (actionText != null && onAction != null) {
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = onAction,
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                ) {
-                    Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(actionText, style = MaterialTheme.typography.labelSmall)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (actionText != null && onAction != null) {
+                    Spacer(Modifier.height(8.dp))
+                    AppCompactButton(
+                        onClick = onAction,
+                        label = actionText,
+                        icon = Icons.Default.Add,
+                        variant = AppButtonVariant.SECONDARY,
+                    )
                 }
             }
         }
@@ -568,87 +514,60 @@ private fun SourceAddOptionsDialog(
     onAddJs: () -> Unit,
 ) {
     val strings = LocalStrings.current
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-        ) {
-            Column(modifier = Modifier.padding(20.dp)) {
-                Text(
-                    text = strings.titleAddSource,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = strings.promptSelectSourceType,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(16.dp))
-
-                Text(
-                    text = strings.categoryFileStorage,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                )
-                AddOptionItem(
-                    icon = SourceType.LOCAL.icon(),
-                    title = strings.sourceLocalFolder,
-                    description = strings.sourceLocalFolderDesc,
-                    onClick = onAddLocalFolder,
-                )
-                AddOptionItem(
-                    icon = SourceType.SMB.icon(),
-                    title = strings.sourceSmb,
-                    description = strings.sourceSmbDesc,
-                    onClick = onAddSmb,
-                )
-                AddOptionItem(
-                    icon = SourceType.WEBDAV.icon(),
-                    title = strings.sourceWebDav,
-                    description = strings.sourceWebDavDesc,
-                    onClick = onAddWebDav,
-                )
-
-                Spacer(Modifier.height(8.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
-                Spacer(Modifier.height(8.dp))
-
-                Text(
-                    text = strings.categoryOnlineExtensions,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                )
-                AddOptionItem(
-                    icon = SourceType.JS.icon(),
-                    title = strings.sourceJsExtension,
-                    description = strings.sourceJsExtensionDesc,
-                    onClick = onAddJs,
-                )
-
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    horizontalArrangement = Arrangement.End,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    TextButton(onClick = onDismiss) {
-                        Text(strings.actionClose, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
+    AppDialog(
+        onDismissRequest = onDismiss,
+        title = strings.titleAddSource,
+        subtitle = strings.promptSelectSourceType,
+        confirmButton = {
+            AppSecondaryButton(onClick = onDismiss) {
+                Text(strings.actionClose)
             }
+        },
+    ) {
+        Column {
+            Text(
+                text = strings.categoryFileStorage,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+            )
+            AddOptionItem(
+                icon = SourceType.LOCAL.icon(),
+                title = strings.sourceLocalFolder,
+                description = strings.sourceLocalFolderDesc,
+                onClick = onAddLocalFolder,
+            )
+            AddOptionItem(
+                icon = SourceType.SMB.icon(),
+                title = strings.sourceSmb,
+                description = strings.sourceSmbDesc,
+                onClick = onAddSmb,
+            )
+            AddOptionItem(
+                icon = SourceType.WEBDAV.icon(),
+                title = strings.sourceWebDav,
+                description = strings.sourceWebDavDesc,
+                onClick = onAddWebDav,
+            )
+
+            Spacer(Modifier.height(8.dp))
+            AppDivider()
+            Spacer(Modifier.height(8.dp))
+
+            Text(
+                text = strings.categoryOnlineExtensions,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+            )
+            AddOptionItem(
+                icon = SourceType.JS.icon(),
+                title = strings.sourceJsExtension,
+                description = strings.sourceJsExtensionDesc,
+                onClick = onAddJs,
+            )
         }
     }
 }
@@ -664,14 +583,14 @@ private fun AddOptionItem(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(AppTheme.shapes.control)
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 8.dp),
     ) {
         Box(
             modifier = Modifier
                 .size(36.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(AppTheme.shapes.compactControl)
                 .background(MaterialTheme.colorScheme.primaryContainer),
             contentAlignment = Alignment.Center,
         ) {

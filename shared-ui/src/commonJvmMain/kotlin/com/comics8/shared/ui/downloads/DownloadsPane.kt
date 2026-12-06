@@ -1,10 +1,6 @@
 package com.comics8.shared.ui.downloads
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,16 +16,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import com.comics8.shared.ui.icons.MenuBook
 import androidx.compose.material.icons.filled.Close
-import com.comics8.shared.ui.icons.Download
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,9 +37,17 @@ import com.comics8.core.download.DownloadProgressState
 import com.comics8.core.i18n.formatRelativeTime
 import com.comics8.core.model.DownloadedToonSummary
 import com.comics8.core.model.ToonItem
+import com.comics8.shared.ui.components.AppBadge
+import com.comics8.shared.ui.components.AppBadgeTone
+import com.comics8.shared.ui.components.AppButtonVariant
+import com.comics8.shared.ui.components.AppCard
+import com.comics8.shared.ui.components.AppCompactButton
 import com.comics8.shared.ui.components.EmptySourcePane
 import com.comics8.shared.ui.components.ErrorPane
 import com.comics8.shared.ui.components.LoadingPane
+import com.comics8.shared.ui.icons.Download
+import com.comics8.shared.ui.icons.MenuBook
+import com.comics8.shared.ui.theme.AppTheme
 import com.comics8.shared.ui.theme.LocalStrings
 import java.util.Locale
 
@@ -128,9 +128,9 @@ private fun DownloadProgressBanner(
     onCancel: () -> Unit,
 ) {
     val strings = LocalStrings.current
-    Surface(
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
-        shape = RoundedCornerShape(12.dp),
+    AppCard(
+        containerColor = AppTheme.colors.infoSurface,
+        borderColor = AppTheme.colors.infoBorder,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -223,17 +223,11 @@ fun DownloadedItemCard(
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        modifier = modifier
-            .fillMaxWidth()
-            .border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
-                shape = RoundedCornerShape(12.dp),
-            )
-            .clickable(onClick = onOpenSeries),
+    AppCard(
+        containerColor = AppTheme.colors.cardSurfaceSubtle,
+        borderColor = AppTheme.colors.borderSubtle,
+        onClick = onOpenSeries,
+        modifier = modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier
@@ -253,19 +247,10 @@ fun DownloadedItemCard(
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 Spacer(Modifier.width(6.dp))
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                ) {
-                    Text(
-                        text = strings.badgeDownloadedEpisodeCount(item.episodeCount),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
-                }
+                AppBadge(
+                    text = strings.badgeDownloadedEpisodeCount(item.episodeCount),
+                    tone = AppBadgeTone.TONAL,
+                )
             }
 
             Spacer(Modifier.height(8.dp))
@@ -285,28 +270,16 @@ fun DownloadedItemCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    FilledTonalButton(
+                    AppCompactButton(
                         onClick = onOpenSeries,
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        modifier = Modifier.height(32.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.MenuBook,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Spacer(Modifier.width(3.dp))
-                        Text(
-                            text = strings.actionViewEpisodes,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
+                        label = strings.actionViewEpisodes,
+                        icon = Icons.AutoMirrored.Filled.MenuBook,
+                        variant = AppButtonVariant.TONAL,
+                    )
 
                     IconButton(
                         onClick = onDelete,
-                        modifier = Modifier.size(32.dp),
+                        modifier = Modifier.size(AppTheme.dimens.compactButtonHeight),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Delete,

@@ -13,7 +13,7 @@ data class ThumbKey(val path: String, val revision: FileRevision)
 class CoverThumbCache(
     private val dir: File,
     private val encoder: ThumbEncoder,
-    private val longEdgePx: Int = 320,
+    private val longEdgePx: Int = ImageCacheConfig.STORAGE_THUMBNAIL_PX,
     private val quality: Int = 80,
     private val maxSizeBytes: Long = ImageCacheConfig.THUMBNAIL_DISK_CACHE_MAX_BYTES,
     private val targetSizeBytes: Long = ImageCacheConfig.THUMBNAIL_DISK_CACHE_TARGET_BYTES,

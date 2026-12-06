@@ -48,6 +48,7 @@ kotlin {
             dependencies {
                 implementation(libs.junit)
                 implementation(libs.truth)
+                implementation(libs.guava)
                 implementation(libs.coroutines.core)
             }
         }

@@ -9,20 +9,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import com.comics8.shared.ui.icons.History
 import androidx.compose.material.icons.filled.Info
-import com.comics8.shared.ui.icons.SystemUpdate
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +29,14 @@ import com.comics8.core.app.AppUiState
 import com.comics8.core.app.SharedAppController
 import com.comics8.core.model.ReleaseHistoryEntry
 import com.comics8.shared.ui.LocalPlatformUiBridge
+import com.comics8.shared.ui.components.AppBadge
+import com.comics8.shared.ui.components.AppBadgeTone
+import com.comics8.shared.ui.components.AppDivider
+import com.comics8.shared.ui.components.AppTextButton
+import com.comics8.shared.ui.components.AppTonalButton
+import com.comics8.shared.ui.icons.History
+import com.comics8.shared.ui.icons.SystemUpdate
+import com.comics8.shared.ui.theme.AppTheme
 import com.comics8.shared.ui.theme.LocalStrings
 
 private const val COLLAPSED_HISTORY_COUNT = 5
@@ -82,7 +82,7 @@ fun AboutSettingsPane(
                 }
 
                 Column(horizontalAlignment = Alignment.End) {
-                    Button(
+                    AppTonalButton(
                         onClick = {
                             updateFeedbackMessage = null
                             controller.checkForUpdate(manual = true) { msg ->
@@ -91,15 +91,10 @@ fun AboutSettingsPane(
                             }
                         },
                         enabled = !isChecking,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
                     ) {
                         if (isChecking) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(AppTheme.dimens.buttonIconSize),
                                 strokeWidth = 2.dp,
                                 color = MaterialTheme.colorScheme.primary,
                             )
@@ -109,7 +104,7 @@ fun AboutSettingsPane(
                             Icon(
                                 imageVector = Icons.Default.SystemUpdate,
                                 contentDescription = null,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(AppTheme.dimens.buttonIconSize),
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(strings.actionCheckUpdate)
@@ -157,10 +152,7 @@ private fun UpdateHistorySection(
             val visible = if (expanded) history else history.take(COLLAPSED_HISTORY_COUNT)
             visible.forEachIndexed { index, entry ->
                 if (index > 0) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(vertical = 10.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
-                    )
+                    AppDivider(modifier = Modifier.padding(vertical = 10.dp))
                 }
                 HistoryEntryRow(
                     entry = entry,
@@ -169,7 +161,7 @@ private fun UpdateHistorySection(
             }
 
             if (history.size > COLLAPSED_HISTORY_COUNT) {
-                TextButton(
+                AppTextButton(
                     onClick = { expanded = !expanded },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -203,7 +195,10 @@ private fun HistoryEntryRow(
             )
             if (isCurrent) {
                 Spacer(Modifier.width(6.dp))
-                CurrentVersionBadge(label = strings.labelCurrentVersion)
+                AppBadge(
+                    text = strings.labelCurrentVersion,
+                    tone = AppBadgeTone.TONAL,
+                )
             }
             Spacer(Modifier.weight(1f))
             if (entry.date.isNotBlank()) {
@@ -224,21 +219,5 @@ private fun HistoryEntryRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-    }
-}
-
-@Composable
-private fun CurrentVersionBadge(label: String) {
-    Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = MaterialTheme.colorScheme.primaryContainer,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-        )
     }
 }

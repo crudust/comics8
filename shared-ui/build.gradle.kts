@@ -134,6 +134,7 @@ kotlin {
                 implementation(compose.desktop.currentOs)
                 implementation(libs.junit)
                 implementation(libs.truth)
+                implementation(libs.guava)
             }
         }
     }

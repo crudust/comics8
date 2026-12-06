@@ -1,5 +1,6 @@
 package com.comics8.core.source.local
 
+import com.comics8.core.image.ImageCacheConfig
 import com.comics8.core.source.network.NetworkImageUri
 import com.comics8.core.source.network.NetworkSourceRuntime
 import java.io.InputStream
@@ -21,7 +22,7 @@ object PreviewImageResolver {
 
         val thumbnailPx = localRef?.thumbnailPx
             ?: networkRef!!.thumbnailPx.takeIf { it > 0 }
-            ?: 320
+            ?: ImageCacheConfig.STORAGE_THUMBNAIL_PX
 
         val key = if (localRef != null) {
             ThumbKey(

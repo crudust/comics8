@@ -1,5 +1,6 @@
 package com.comics8.core.source.network
 
+import com.comics8.core.image.ImageCacheConfig
 import com.comics8.core.model.EpisodeItem
 import com.comics8.core.model.EpisodePage
 import com.comics8.core.model.ListingPage
@@ -85,7 +86,7 @@ class NetworkLibrarySource(
                     wrId = encodeEpisode(episode),
                     title = episode.title,
                     date = mtime?.let { com.comics8.core.model.UpdateDates.formatEpoch(it) },
-                    thumbUrl = firstImageUrl(episode, EPISODE_THUMB_PX),
+                    thumbUrl = firstImageUrl(episode),
                     href = NetworkImageUri.encode(id, episode.path),
                     mtime = mtime,
                 )
@@ -229,28 +230,18 @@ class NetworkLibrarySource(
     private fun toItem(work: NetworkListing): ToonItem = ToonItem(
         id = work.id,
         title = work.title,
-        thumbUrl = work.thumb?.let { firstImageUrl(it, GRID_THUMB_PX) }.orEmpty(),
+        thumbUrl = work.thumb?.let(::firstImageUrl).orEmpty(),
         href = NetworkImageUri.encode(id, work.path),
         sourceId = id,
     )
 
-    private fun firstImageUrl(episode: NetworkEpisode, thumbnailPx: Int): String = if (episode.zip) {
-        NetworkImageUri.encode(
-            sourceId = id,
-            path = episode.path,
-            preview = NetworkImageUri.PreviewKind.ZIP_FIRST,
-            revision = episode.revision,
-            thumbnailPx = thumbnailPx,
-        )
-    } else {
-        NetworkImageUri.encode(
-            sourceId = id,
-            path = episode.path,
-            preview = NetworkImageUri.PreviewKind.FOLDER_FIRST,
-            revision = episode.revision,
-            thumbnailPx = thumbnailPx,
-        )
-    }
+    private fun firstImageUrl(episode: NetworkEpisode): String = NetworkImageUri.encode(
+        sourceId = id,
+        path = episode.path,
+        preview = if (episode.zip) NetworkImageUri.PreviewKind.ZIP_FIRST else NetworkImageUri.PreviewKind.FOLDER_FIRST,
+        revision = episode.revision,
+        thumbnailPx = ImageCacheConfig.STORAGE_THUMBNAIL_PX,
+    )
 
     private fun zipEntries(path: String): NetworkArchiveIndex =
         NetworkSourceRuntime.zipImageEntries(id, path)
@@ -292,8 +283,6 @@ class NetworkLibrarySource(
 
     companion object {
         private const val PAGE_SIZE = 100
-        private const val GRID_THUMB_PX = 320
-        private const val EPISODE_THUMB_PX = 192
     }
 }
 

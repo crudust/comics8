@@ -19,11 +19,8 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
-import com.comics8.shared.ui.icons.StarBorder
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,14 +43,17 @@ import com.comics8.core.model.ToonItem
 import com.comics8.core.source.SourceRegistry
 import com.comics8.core.source.WorkId
 import com.comics8.shared.ui.ComicImage
-import com.comics8.shared.ui.components.Badge
+import com.comics8.shared.ui.components.AppBadge
+import com.comics8.shared.ui.components.AppBadgeTone
+import com.comics8.shared.ui.components.AppPrimaryButton
 import com.comics8.shared.ui.components.EmptySourcePane
 import com.comics8.shared.ui.components.ErrorPane
 import com.comics8.shared.ui.components.LoadingPane
 import com.comics8.shared.ui.components.PageBar
 import com.comics8.shared.ui.components.sourceChipLabel
+import com.comics8.shared.ui.icons.StarBorder
+import com.comics8.shared.ui.theme.AppTheme
 import com.comics8.shared.ui.theme.LocalStrings
-import com.comics8.shared.ui.theme.MonochromeTheme
 
 @Composable
 fun BrowsePane(
@@ -176,7 +176,7 @@ fun BrowsePane(
                         enabled = !state.loading,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                            .background(AppTheme.colors.cardSurfaceMuted)
                             .padding(horizontal = 16.dp, vertical = 4.dp),
                     )
                 }
@@ -204,7 +204,7 @@ fun EmptyLibraryPane(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(16.dp))
-        Button(onClick = onAddFolder) {
+        AppPrimaryButton(onClick = onAddFolder) {
             Text(strings.actionAddFolder)
         }
         Spacer(Modifier.height(12.dp))
@@ -301,12 +301,12 @@ fun ToonCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(3f / 4f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .clip(AppTheme.shapes.card)
+                .background(AppTheme.colors.cardSurface)
                 .border(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                    shape = RoundedCornerShape(12.dp),
+                    width = AppTheme.dimens.borderWidth,
+                    color = AppTheme.colors.borderDefault,
+                    shape = AppTheme.shapes.card,
                 ),
         ) {
             ComicImage(
@@ -324,35 +324,22 @@ fun ToonCard(
                         .padding(6.dp),
                 ) {
                     if (showSourceChip) {
-                        Badge(sourceChipLabel(item.sourceId, sourceRegistry, strings))
+                        AppBadge(sourceChipLabel(item.sourceId, sourceRegistry, strings))
                     }
                     if (item.isNew) {
-                        Badge("NEW")
+                        AppBadge("NEW")
                     }
                 }
             }
             val progress = item.readProgress
             if (!progress.isNullOrBlank()) {
-                Box(
+                AppBadge(
+                    text = progress,
+                    tone = AppBadgeTone.OVERLAY,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f))
-                        .border(
-                            width = 0.5.dp,
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                            shape = RoundedCornerShape(6.dp),
-                        )
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                ) {
-                    Text(
-                        text = progress,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
+                        .padding(6.dp),
+                )
             }
             IconButton(
                 onClick = onToggleFavorite,
@@ -362,13 +349,13 @@ fun ToonCard(
                     imageVector = if (item.isFavorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
                     contentDescription = if (item.isFavorite) strings.actionRemoveFavorite else strings.actionAddFavorite,
                     tint = if (item.isFavorite) {
-                        MonochromeTheme.Gold
+                        AppTheme.colors.favorite
                     } else {
                         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
                     },
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.82f))
+                        .clip(AppTheme.shapes.badge)
+                        .background(AppTheme.colors.overlayScrimChip)
                         .padding(3.dp),
                 )
             }

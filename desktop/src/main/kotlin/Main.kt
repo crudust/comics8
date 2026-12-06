@@ -9,10 +9,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -26,7 +24,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.text.font.FontWeight
 import com.comics8.core.i18n.I18n
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.painter.BitmapPainter
@@ -85,6 +82,7 @@ import com.comics8.shared.ui.LocalPlatformBackHandler
 import com.comics8.shared.ui.LocalPlatformUiBridge
 import com.comics8.shared.ui.PlatformUiBridge
 import com.comics8.shared.ui.SharedAppShell
+import com.comics8.shared.ui.components.AppToastPill
 import com.comics8.shared.ui.theme.ComicsTheme
 import com.comics8.shared.ui.theme.LocalStrings
 import kotlinx.coroutines.Job
@@ -419,19 +417,7 @@ internal fun ComicsDesktopApp(
                     .padding(bottom = 28.dp),
             ) {
                 if (message != null) {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.92f),
-                        shadowElevation = 6.dp,
-                    ) {
-                        Text(
-                            text = message,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.inverseOnSurface,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                        )
-                    }
+                    AppToastPill(message)
                 }
             }
         }

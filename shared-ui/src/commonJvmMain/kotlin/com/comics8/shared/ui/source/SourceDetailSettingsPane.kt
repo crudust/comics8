@@ -1,12 +1,8 @@
 package com.comics8.shared.ui.source
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,36 +13,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import com.comics8.shared.ui.icons.Code
-import com.comics8.shared.ui.icons.FolderOpen
-import com.comics8.shared.ui.icons.Save
-import com.comics8.shared.ui.icons.Visibility
-import com.comics8.shared.ui.icons.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,7 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -64,7 +38,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.comics8.core.app.AppUiState
@@ -78,14 +51,34 @@ import com.comics8.core.source.ComicSource
 import com.comics8.core.source.SourceType
 import com.comics8.core.source.resolveSourceType
 import com.comics8.shared.ui.LocalPlatformUiBridge
+import com.comics8.shared.ui.components.AppBadge
+import com.comics8.shared.ui.components.AppBadgeTone
+import com.comics8.shared.ui.components.AppBannerTone
+import com.comics8.shared.ui.components.AppButtonVariant
+import com.comics8.shared.ui.components.AppCard
+import com.comics8.shared.ui.components.AppCompactButton
+import com.comics8.shared.ui.components.AppConfirmDialog
+import com.comics8.shared.ui.components.AppDestructiveButton
+import com.comics8.shared.ui.components.AppDivider
+import com.comics8.shared.ui.components.AppOutlinedTextField
+import com.comics8.shared.ui.components.AppPrimaryButton
+import com.comics8.shared.ui.components.AppRadioOptionRow
+import com.comics8.shared.ui.components.AppStatusBanner
+import com.comics8.shared.ui.components.AppSubScreenScaffold
+import com.comics8.shared.ui.components.AppSwitchRow
 import com.comics8.shared.ui.components.icon
+import com.comics8.shared.ui.icons.Code
+import com.comics8.shared.ui.icons.FolderOpen
+import com.comics8.shared.ui.icons.Save
+import com.comics8.shared.ui.icons.Visibility
+import com.comics8.shared.ui.icons.VisibilityOff
 import com.comics8.shared.ui.settings.SectionTitle
 import com.comics8.shared.ui.settings.SettingCard
+import com.comics8.shared.ui.theme.AppTheme
 import com.comics8.shared.ui.theme.LocalStrings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SourceDetailSettingsPane(
     source: ComicSource,
@@ -191,35 +184,10 @@ fun SourceDetailSettingsPane(
         controller.updateJsSourceScript(source.id, jsScriptCode, ::handleSaveResult)
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = strings.titleSourceSettings(source.displayTitle(strings)),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = strings.actionGoBack,
-                            tint = MaterialTheme.colorScheme.onBackground,
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                ),
-            )
-        },
-        containerColor = MaterialTheme.colorScheme.background,
-        modifier = modifier.fillMaxSize(),
+    AppSubScreenScaffold(
+        title = strings.titleSourceSettings(source.displayTitle(strings)),
+        onBack = onBack,
+        modifier = modifier,
     ) { innerPadding ->
         LazyColumn(
             contentPadding = PaddingValues(
@@ -234,19 +202,10 @@ fun SourceDetailSettingsPane(
             val currentSaveMsg = saveMessage
             if (currentSaveMsg != null) {
                 item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f))
-                            .padding(12.dp),
-                    ) {
-                        Text(
-                            text = currentSaveMsg,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                    }
+                    AppStatusBanner(
+                        message = currentSaveMsg,
+                        tone = AppBannerTone.INFO,
+                    )
                 }
             }
 
@@ -269,22 +228,13 @@ fun SourceDetailSettingsPane(
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f),
                             )
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(MaterialTheme.colorScheme.primaryContainer)
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                            ) {
-                                Text(
-                                    text = sourceType.displayLabel(strings),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                )
-                            }
+                            AppBadge(
+                                text = sourceType.displayLabel(strings),
+                                tone = AppBadgeTone.TONAL,
+                            )
                         }
 
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                        AppDivider()
 
                         Text(
                             text = strings.labelProgressDisplayMode,
@@ -294,10 +244,11 @@ fun SourceDetailSettingsPane(
                         )
 
                         ProgressDisplayMode.entries.forEach { mode ->
-                            OptionRadioRow(
+                            AppRadioOptionRow(
+                                title = mode.displayLabel(strings),
+                                subtitle = mode.displayDescription(strings),
                                 selected = mode == currentProgressMode,
-                                label = mode.displayLabel(strings),
-                                description = mode.displayDescription(strings),
+                                highlightWhenSelected = true,
                                 onClick = {
                                     currentProgressMode = mode
                                     controller.setSourceProgressDisplayMode(source.id, mode)
@@ -305,7 +256,7 @@ fun SourceDetailSettingsPane(
                             )
                         }
 
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                        AppDivider()
 
                         Text(
                             text = strings.labelEpisodeSortOrder,
@@ -315,9 +266,10 @@ fun SourceDetailSettingsPane(
                         )
 
                         EpisodeSortOrder.entries.forEach { order ->
-                            OptionRadioRow(
+                            AppRadioOptionRow(
+                                title = order.displayLabel(strings),
                                 selected = order == currentSortOrder,
-                                label = order.displayLabel(strings),
+                                highlightWhenSelected = true,
                                 onClick = {
                                     currentSortOrder = order
                                     controller.setSourceEpisodeSortOrder(source.id, order)
@@ -326,36 +278,20 @@ fun SourceDetailSettingsPane(
                         }
 
                         if (showNotificationToggle) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                            AppDivider()
 
                             var notificationEnabled by remember(source.id) {
                                 mutableStateOf(controller.getSourceNotificationEnabled(source.id))
                             }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = strings.labelSourceUpdateNotification,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    Text(
-                                        text = strings.descSourceUpdateNotification,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Switch(
-                                    checked = notificationEnabled,
-                                    onCheckedChange = { checked ->
-                                        notificationEnabled = checked
-                                        controller.toggleSourceNotification(source.id, checked)
-                                    },
-                                )
-                            }
+                            AppSwitchRow(
+                                title = strings.labelSourceUpdateNotification,
+                                subtitle = strings.descSourceUpdateNotification,
+                                checked = notificationEnabled,
+                                onCheckedChange = { checked ->
+                                    notificationEnabled = checked
+                                    controller.toggleSourceNotification(source.id, checked)
+                                },
+                            )
                         }
                     }
                 }
@@ -368,73 +304,70 @@ fun SourceDetailSettingsPane(
                             SectionTitle(title = strings.sectionConnectedLocalFolders, icon = Icons.Default.FolderOpen)
 
                             SettingCard(spacedBy = 10.dp) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Text(
-                                            text = strings.registeredFolderCount(state.libraryRoots.size),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                        Button(
-                                            onClick = onPickLocalFolder,
-                                            shape = RoundedCornerShape(8.dp),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        ) {
-                                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(strings.actionAddFolder, style = MaterialTheme.typography.labelSmall)
-                                        }
-                                    }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = strings.registeredFolderCount(state.libraryRoots.size),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    AppCompactButton(
+                                        onClick = onPickLocalFolder,
+                                        label = strings.actionAddFolder,
+                                        icon = Icons.Default.Add,
+                                        variant = AppButtonVariant.PRIMARY,
+                                    )
+                                }
 
-                                    if (state.libraryRoots.isEmpty()) {
-                                        Text(
-                                            text = strings.hintNoLocalFolders,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    } else {
-                                        state.libraryRoots.forEach { rootPathOrUri ->
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(MaterialTheme.colorScheme.background.copy(alpha = 0.6f))
-                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                if (state.libraryRoots.isEmpty()) {
+                                    Text(
+                                        text = strings.hintNoLocalFolders,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                } else {
+                                    state.libraryRoots.forEach { rootPathOrUri ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(AppTheme.shapes.compactControl)
+                                                .background(AppTheme.colors.fieldBackground)
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.FolderOpen,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = libraryRootLabel(rootPathOrUri),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            IconButton(
+                                                onClick = { folderToDelete = rootPathOrUri },
+                                                modifier = Modifier.size(28.dp),
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Default.FolderOpen,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    imageVector = Icons.Outlined.Delete,
+                                                    contentDescription = strings.titleDisconnectFolder,
+                                                    tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
                                                     modifier = Modifier.size(18.dp),
                                                 )
-                                                Spacer(Modifier.width(8.dp))
-                                                Text(
-                                                    text = libraryRootLabel(rootPathOrUri),
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f),
-                                                )
-                                                IconButton(
-                                                    onClick = { folderToDelete = rootPathOrUri },
-                                                    modifier = Modifier.size(28.dp),
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Outlined.Delete,
-                                                        contentDescription = strings.titleDisconnectFolder,
-                                                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
-                                                        modifier = Modifier.size(18.dp),
-                                                    )
-                                                }
                                             }
                                         }
                                     }
+                                }
                             }
                         }
                     }
@@ -446,7 +379,7 @@ fun SourceDetailSettingsPane(
                             SectionTitle(title = strings.titleSmbDetailSettings, icon = SourceType.SMB.icon())
 
                             SettingCard(spacedBy = 12.dp) {
-                                OutlinedTextField(
+                                AppOutlinedTextField(
                                     value = smbName,
                                     onValueChange = { smbName = it },
                                     label = { Text(strings.labelDisplayName) },
@@ -455,7 +388,7 @@ fun SourceDetailSettingsPane(
                                 )
 
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                    OutlinedTextField(
+                                    AppOutlinedTextField(
                                         value = smbHost,
                                         onValueChange = { smbHost = it },
                                         label = { Text(strings.labelServerIpHost) },
@@ -463,7 +396,7 @@ fun SourceDetailSettingsPane(
                                         singleLine = true,
                                         modifier = Modifier.weight(1f),
                                     )
-                                    OutlinedTextField(
+                                    AppOutlinedTextField(
                                         value = smbPort,
                                         onValueChange = { smbPort = it },
                                         label = { Text(strings.labelPort) },
@@ -473,7 +406,7 @@ fun SourceDetailSettingsPane(
                                     )
                                 }
 
-                                OutlinedTextField(
+                                AppOutlinedTextField(
                                     value = smbShare,
                                     onValueChange = { smbShare = it },
                                     label = { Text(strings.labelShareNameWithAlias) },
@@ -482,7 +415,7 @@ fun SourceDetailSettingsPane(
                                     modifier = Modifier.fillMaxWidth(),
                                 )
 
-                                OutlinedTextField(
+                                AppOutlinedTextField(
                                     value = smbPath,
                                     onValueChange = { smbPath = it },
                                     label = { Text(strings.labelStartPathOptional) },
@@ -492,14 +425,14 @@ fun SourceDetailSettingsPane(
                                 )
 
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                    OutlinedTextField(
+                                    AppOutlinedTextField(
                                         value = smbUsername,
                                         onValueChange = { smbUsername = it },
                                         label = { Text(strings.labelUsernameOptional) },
                                         singleLine = true,
                                         modifier = Modifier.weight(1f),
                                     )
-                                    OutlinedTextField(
+                                    AppOutlinedTextField(
                                         value = smbDomain,
                                         onValueChange = { smbDomain = it },
                                         label = { Text(strings.labelDomainWorkgroupOptional) },
@@ -533,7 +466,7 @@ fun SourceDetailSettingsPane(
                             SectionTitle(title = strings.titleWebDavDetailSettings, icon = SourceType.WEBDAV.icon())
 
                             SettingCard(spacedBy = 12.dp) {
-                                OutlinedTextField(
+                                AppOutlinedTextField(
                                     value = davName,
                                     onValueChange = { davName = it },
                                     label = { Text(strings.labelDisplayName) },
@@ -541,7 +474,7 @@ fun SourceDetailSettingsPane(
                                     modifier = Modifier.fillMaxWidth(),
                                 )
 
-                                OutlinedTextField(
+                                AppOutlinedTextField(
                                     value = davUrl,
                                     onValueChange = { davUrl = it },
                                     label = { Text(strings.labelWebDavServerUrl) },
@@ -550,7 +483,7 @@ fun SourceDetailSettingsPane(
                                     modifier = Modifier.fillMaxWidth(),
                                 )
 
-                                OutlinedTextField(
+                                AppOutlinedTextField(
                                     value = davPath,
                                     onValueChange = { davPath = it },
                                     label = { Text(strings.labelStartPathOptional) },
@@ -559,7 +492,7 @@ fun SourceDetailSettingsPane(
                                     modifier = Modifier.fillMaxWidth(),
                                 )
 
-                                OutlinedTextField(
+                                AppOutlinedTextField(
                                     value = davUsername,
                                     onValueChange = { davUsername = it },
                                     label = { Text(strings.labelUsernameOptional) },
@@ -592,7 +525,7 @@ fun SourceDetailSettingsPane(
                             SectionTitle(title = strings.titleEditJsScript, icon = Icons.Default.Code)
 
                             SettingCard(padding = 14.dp, spacedBy = 12.dp) {
-                                OutlinedTextField(
+                                AppOutlinedTextField(
                                     value = jsScriptCode,
                                     onValueChange = { jsScriptCode = it },
                                     label = { Text("JavaScript Source Code") },
@@ -601,6 +534,7 @@ fun SourceDetailSettingsPane(
                                         fontSize = 12.sp,
                                         lineHeight = 16.sp,
                                     ),
+                                    singleLine = false,
                                     minLines = 15,
                                     maxLines = 35,
                                     modifier = Modifier.fillMaxWidth(),
@@ -622,13 +556,9 @@ fun SourceDetailSettingsPane(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SectionTitle(title = strings.sectionSourceManagementAndDelete, icon = Icons.Default.Warning)
 
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f),
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = MaterialTheme.colorScheme.error.copy(alpha = 0.4f),
-                            ),
+                        AppCard(
+                            containerColor = AppTheme.colors.dangerSurface,
+                            borderColor = AppTheme.colors.dangerBorder,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
@@ -636,9 +566,13 @@ fun SourceDetailSettingsPane(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(16.dp),
+                                    .padding(AppTheme.dimens.cardPadding),
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 12.dp),
+                                ) {
                                     Text(
                                         text = strings.titleDeleteSource,
                                         style = MaterialTheme.typography.bodyMedium,
@@ -651,15 +585,14 @@ fun SourceDetailSettingsPane(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                Button(
+                                AppDestructiveButton(
                                     onClick = { showDeleteConfirm = true },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.error,
-                                        contentColor = MaterialTheme.colorScheme.onError,
-                                    ),
-                                    shape = RoundedCornerShape(10.dp),
                                 ) {
-                                    Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(
+                                        imageVector = Icons.Outlined.Delete,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(AppTheme.dimens.buttonIconSize),
+                                    )
                                     Spacer(Modifier.width(4.dp))
                                     Text(strings.actionDelete, fontWeight = FontWeight.Bold)
                                 }
@@ -672,114 +605,36 @@ fun SourceDetailSettingsPane(
     }
 
     if (showDeleteConfirm) {
-        AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            title = {
-                Text(strings.titleDeleteSource, fontWeight = FontWeight.Bold)
+        AppConfirmDialog(
+            title = strings.titleDeleteSource,
+            message = strings.confirmDeleteSource(source.displayName),
+            confirmLabel = strings.actionDelete,
+            dismissLabel = strings.actionCancel,
+            isDestructive = true,
+            onConfirm = {
+                showDeleteConfirm = false
+                controller.requestRemoveSource(source)
+                onBack()
             },
-            text = {
-                Text(strings.confirmDeleteSource(source.displayName))
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showDeleteConfirm = false
-                        controller.requestRemoveSource(source)
-                        onBack()
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
-                ) {
-                    Text(strings.actionDelete, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text(strings.actionCancel)
-                }
-            },
+            onDismiss = { showDeleteConfirm = false },
         )
     }
 
     val pendingDeleteFolder = folderToDelete
     if (pendingDeleteFolder != null) {
         val folderLabel = libraryRootLabel(pendingDeleteFolder)
-        AlertDialog(
-            onDismissRequest = { folderToDelete = null },
-            title = {
-                Text(strings.titleDisconnectFolder, fontWeight = FontWeight.Bold)
+        AppConfirmDialog(
+            title = strings.titleDisconnectFolder,
+            message = strings.confirmDisconnectFolder(folderLabel),
+            confirmLabel = strings.actionDisconnect,
+            dismissLabel = strings.actionCancel,
+            isDestructive = true,
+            onConfirm = {
+                onRemoveLocalFolder(pendingDeleteFolder)
+                folderToDelete = null
             },
-            text = {
-                Text(strings.confirmDisconnectFolder(folderLabel))
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onRemoveLocalFolder(pendingDeleteFolder)
-                        folderToDelete = null
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
-                ) {
-                    Text(strings.actionDisconnect, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { folderToDelete = null }) {
-                    Text(strings.actionCancel)
-                }
-            },
+            onDismiss = { folderToDelete = null },
         )
-    }
-}
-
-@Composable
-private fun OptionRadioRow(
-    selected: Boolean,
-    label: String,
-    description: String? = null,
-    onClick: () -> Unit,
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .background(
-                if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                else Color.Transparent,
-            )
-            .padding(horizontal = 8.dp, vertical = 8.dp),
-    ) {
-        RadioButton(
-            selected = selected,
-            onClick = onClick,
-            colors = RadioButtonDefaults.colors(
-                selectedColor = MaterialTheme.colorScheme.primary,
-                unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            ),
-        )
-        Spacer(Modifier.width(8.dp))
-        Column {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            if (description != null) {
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
     }
 }
 
@@ -792,7 +647,7 @@ private fun PasswordTextField(
     onToggleShowPassword: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    OutlinedTextField(
+    AppOutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
@@ -816,17 +671,16 @@ private fun PrimarySaveButton(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    Button(
+    AppPrimaryButton(
         onClick = onClick,
         enabled = enabled,
-        colors = ButtonDefaults.buttonColors(
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-        ),
-        shape = RoundedCornerShape(10.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+        Icon(
+            imageVector = Icons.Default.Save,
+            contentDescription = null,
+            modifier = Modifier.size(AppTheme.dimens.buttonIconSize),
+        )
         Spacer(Modifier.width(6.dp))
         Text(label, fontWeight = FontWeight.Bold)
     }

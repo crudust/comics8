@@ -1,5 +1,6 @@
 package com.comics8.core.source.local
 
+import com.comics8.core.image.ImageCacheConfig
 import com.comics8.core.source.FetchSpec
 import com.comics8.core.source.HttpResult
 import com.comics8.core.source.LocalImageUri
@@ -45,13 +46,15 @@ class LocalSourceTest {
 
         val zipItem = items.first { it.title == "standalone" }
         val zipPreview = checkNotNull(LocalPreviewUri.parse(zipItem.thumbUrl))
-        assertThat(zipPreview.thumbnailPx).isEqualTo(320)
+        assertThat(zipPreview.thumbnailPx).isEqualTo(ImageCacheConfig.STORAGE_THUMBNAIL_PX)
         assertThat(LocalPreviewUri.open(zipPreview).use { it.readBytes() }).isNotEmpty()
         val zipEpisode = source.loadEpisodes(zipItem, 1, ThrowingHttp).items.single()
         assertThat(zipEpisode.mtime).isNotNull()
         assertThat(zipEpisode.mtime).isGreaterThan(0L)
         assertThat(zipEpisode.date).isNotNull()
-        assertThat(LocalPreviewUri.parse(checkNotNull(zipEpisode.thumbUrl))?.thumbnailPx).isEqualTo(192)
+        assertThat(zipItem.thumbUrl).isEqualTo(zipEpisode.thumbUrl)
+        assertThat(LocalPreviewUri.parse(checkNotNull(zipEpisode.thumbUrl))?.thumbnailPx)
+            .isEqualTo(ImageCacheConfig.STORAGE_THUMBNAIL_PX)
         val zipImages = source.resolveImages(zipEpisode, zipItem, ThrowingHttp)
         assertThat(zipImages).isNotEmpty()
         for (url in zipImages) {
@@ -71,6 +74,7 @@ class LocalSourceTest {
 
         val seriesItem = items.first { it.title == "series" }
         val seriesEpisodes = source.loadEpisodes(seriesItem, 1, ThrowingHttp).items
+        assertThat(seriesItem.thumbUrl).isEqualTo(seriesEpisodes.first().thumbUrl)
         assertThat(seriesEpisodes.map { it.title }).containsExactly("vol1", "vol2").inOrder()
         val vol1 = source.resolveImages(seriesEpisodes[0], seriesItem, ThrowingHttp)
         assertThat(vol1).isNotEmpty()

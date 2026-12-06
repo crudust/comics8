@@ -585,6 +585,125 @@ class ComicImageInterceptorTest {
     }
 
     @Test
+    fun rateLimit503RetriesSameUrlWithBackoffAndRecovers() {
+        val sleeps = mutableListOf<Long>()
+        server.enqueue(MockResponse().setResponseCode(503).setBody("overloaded"))
+        server.enqueue(MockResponse().setResponseCode(503).setBody("overloaded"))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("recovered-503"))
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor(ComicImageInterceptor(registry, sleep = { sleeps += it }))
+            .build()
+
+        val url = server.url("/missing.webp").toString()
+        client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+            assertThat(resp.isSuccessful).isTrue()
+            assertThat(resp.body.string()).isEqualTo("recovered-503")
+        }
+
+        assertThat(server.requestCount).isEqualTo(3)
+        repeat(3) {
+            assertThat(server.takeRequest().path).isEqualTo("/missing.webp")
+        }
+        assertThat(sleeps).containsExactly(300L, 700L).inOrder()
+    }
+
+    @Test
+    fun rateLimit429HonorsBoundedRetryAfterAndRecovers() {
+        val sleeps = mutableListOf<Long>()
+        server.enqueue(MockResponse().setResponseCode(429).addHeader("Retry-After", "1").setBody("slow down"))
+        server.enqueue(MockResponse().setResponseCode(429).addHeader("Retry-After", "60").setBody("slow down"))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("recovered-429"))
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor(ComicImageInterceptor(registry, sleep = { sleeps += it }))
+            .build()
+
+        val url = server.url("/missing.webp").toString()
+        client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+            assertThat(resp.isSuccessful).isTrue()
+            assertThat(resp.body.string()).isEqualTo("recovered-429")
+        }
+
+        assertThat(server.requestCount).isEqualTo(3)
+        repeat(3) {
+            assertThat(server.takeRequest().path).isEqualTo("/missing.webp")
+        }
+        assertThat(sleeps).containsExactly(1000L, 2000L).inOrder()
+    }
+
+    @Test
+    fun persistent503FallsBackAfterBackoffWithoutDemotingOrigin() {
+        val mirrorSource = StubComicSource(
+            id = "overload",
+            origin = "https://host-a.example",
+            ownedHost = hostSuffixes("host-a.example", "host-b.example"),
+            fallbacks = { url -> listOf(url.replace("host-a.example", "host-b.example")) },
+        )
+        val reg = SourceRegistry(listOf(mirrorSource))
+        val requestedHosts = mutableListOf<String>()
+        val sleeps = mutableListOf<Long>()
+        var allowHostA = false
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor(ComicImageInterceptor(reg, sleep = { sleeps += it }))
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val host = req.url.host
+                requestedHosts += host
+                val code = if (host == "host-a.example" && !allowHostA) 503 else 200
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message("status")
+                    .body("img".toResponseBody("image/webp".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        client.newCall(Request.Builder().url("https://host-a.example/1.webp").build()).execute().use {
+            assertThat(it.isSuccessful).isTrue()
+        }
+        assertThat(requestedHosts).containsExactly(
+            "host-a.example",
+            "host-a.example",
+            "host-a.example",
+            "host-b.example",
+        ).inOrder()
+        assertThat(sleeps).containsExactly(300L, 700L).inOrder()
+
+        allowHostA = true
+        requestedHosts.clear()
+        client.newCall(Request.Builder().url("https://host-a.example/2.webp").build()).execute().use {
+            assertThat(it.isSuccessful).isTrue()
+        }
+        assertThat(requestedHosts).containsExactly("host-a.example")
+    }
+
+    @Test
+    fun canceledCallDuringRateLimitBackoffAbortsImmediately() {
+        server.enqueue(MockResponse().setResponseCode(503).setBody("overloaded"))
+
+        lateinit var call: okhttp3.Call
+        val client = OkHttpClient.Builder()
+            .addInterceptor(ComicImageInterceptor(registry, sleep = { call.cancel() }))
+            .build()
+
+        val url = server.url("/missing.webp").toString()
+        call = client.newCall(Request.Builder().url(url).build())
+
+        try {
+            call.execute().use { }
+            fail("Expected IOException due to cancellation")
+        } catch (e: IOException) {
+            assertThat(e.message).contains("Canceled")
+        }
+
+        assertThat(server.requestCount).isEqualTo(1)
+    }
+
+    @Test
     fun newImageHttpClientConfiguredCorrectly() {
         val testDir = File(System.getProperty("java.io.tmpdir"), "test-c8-cache-" + System.currentTimeMillis())
         val base = ToonClient.defaultClient(cacheDirectory = testDir)

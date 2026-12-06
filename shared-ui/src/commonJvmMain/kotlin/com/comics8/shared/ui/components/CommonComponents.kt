@@ -5,7 +5,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,38 +18,35 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import com.comics8.shared.ui.icons.Cloud
-import com.comics8.shared.ui.icons.Description
-import com.comics8.shared.ui.icons.Dns
-import com.comics8.shared.ui.icons.Folder
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.comics8.core.i18n.AppStrings
 import com.comics8.core.i18n.displaySourceTitle
 import com.comics8.core.source.SourceRegistry
 import com.comics8.core.source.SourceType
+import com.comics8.shared.ui.icons.Cloud
+import com.comics8.shared.ui.icons.Description
+import com.comics8.shared.ui.icons.Dns
+import com.comics8.shared.ui.icons.Folder
+import com.comics8.shared.ui.theme.AppTheme
 import com.comics8.shared.ui.theme.LocalStrings
 
 @Composable
@@ -74,13 +70,13 @@ fun EmptySourcePane(
         )
         if (onAddSource != null) {
             Spacer(Modifier.height(16.dp))
-            Button(onClick = onAddSource) {
+            AppPrimaryButton(onClick = onAddSource) {
                 Text(strings.actionAddSource)
             }
         }
         if (onImportJs != null) {
             Spacer(Modifier.height(12.dp))
-            OutlinedButton(onClick = onImportJs) {
+            AppSecondaryButton(onClick = onImportJs) {
                 Text(strings.actionImportJsFile)
             }
         }
@@ -100,15 +96,13 @@ fun SourceErrorDialog(
     onDismiss: () -> Unit,
 ) {
     val strings = LocalStrings.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(strings.titleCannotImportSource) },
-        text = { Text(message) },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(strings.actionConfirm)
-            }
-        },
+    AppConfirmDialog(
+        title = strings.titleCannotImportSource,
+        message = message,
+        confirmLabel = strings.actionConfirm,
+        onConfirm = onDismiss,
+        onDismiss = onDismiss,
+        isDestructive = true,
     )
 }
 
@@ -143,7 +137,7 @@ fun ErrorPane(
             color = MaterialTheme.colorScheme.onSurface,
         )
         Spacer(Modifier.height(12.dp))
-        Button(onClick = onRetry) {
+        AppPrimaryButton(onClick = onRetry) {
             Text(actionLabel ?: strings.actionRetry)
         }
     }
@@ -156,22 +150,9 @@ fun sourceChipLabel(sourceId: String, registry: SourceRegistry, strings: AppStri
 fun Badge(
     text: String,
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.primary,
-    contentColor: Color = MaterialTheme.colorScheme.onPrimary,
+    tone: AppBadgeTone = AppBadgeTone.PRIMARY,
 ) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(containerColor)
-            .padding(horizontal = 6.dp, vertical = 2.dp),
-    ) {
-        Text(
-            text = text,
-            color = contentColor,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-        )
-    }
+    AppBadge(text = text, modifier = modifier, tone = tone)
 }
 
 @Composable
@@ -187,13 +168,13 @@ fun PageBar(
     val strings = LocalStrings.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
         modifier = modifier.fillMaxWidth(),
     ) {
         IconButton(onClick = onPrev, enabled = enabled && page > 1) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.actionPrev)
         }
-        TextButton(onClick = onJump, enabled = enabled) {
+        AppTextButton(onClick = onJump, enabled = enabled) {
             Text("$page / $lastPage", fontWeight = FontWeight.SemiBold)
         }
         IconButton(onClick = onNext, enabled = enabled && page < lastPage) {
@@ -218,7 +199,7 @@ fun BoxScope.EpisodeBoundaryPrompt(
             .padding(bottom = 72.dp),
     ) {
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = AppTheme.shapes.dialog,
             color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.92f),
             shadowElevation = 6.dp,
             modifier = Modifier
@@ -253,22 +234,60 @@ fun StyledDropdownMenu(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    MaterialTheme(
-        shapes = MaterialTheme.shapes.copy(
-            extraSmall = RoundedCornerShape(12.dp),
-            small = RoundedCornerShape(12.dp),
-            medium = RoundedCornerShape(12.dp),
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier.border(
+            width = AppTheme.dimens.borderWidth,
+            color = AppTheme.colors.borderDefault,
+            shape = AppTheme.shapes.menu,
         ),
-    ) {
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = onDismissRequest,
-            modifier = modifier.border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                shape = RoundedCornerShape(12.dp),
-            ),
-            content = content,
-        )
-    }
+        content = content,
+    )
+}
+
+/** Standard menu item for [StyledDropdownMenu] with consistent selected check indicator. */
+@Composable
+fun StyledDropdownMenuItem(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    leadingIcon: ImageVector? = null,
+    selectedContentDescription: String? = null,
+) {
+    DropdownMenuItem(
+        text = {
+            Text(
+                text = text,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            )
+        },
+        leadingIcon = if (leadingIcon != null) {
+            {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        } else {
+            null
+        },
+        trailingIcon = if (selected) {
+            {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = selectedContentDescription,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        } else {
+            null
+        },
+        onClick = onClick,
+    )
 }

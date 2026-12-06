@@ -1,8 +1,6 @@
 package com.comics8.shared.ui.series
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,16 +14,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import com.comics8.shared.ui.icons.Download
-import com.comics8.shared.ui.icons.DownloadDone
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -36,15 +30,20 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.comics8.core.app.AppUiState
 import com.comics8.core.app.SharedAppController
 import com.comics8.core.model.EpisodeItem
 import com.comics8.core.model.UpdateDates
 import com.comics8.shared.ui.ComicImage
+import com.comics8.shared.ui.components.AppBadge
+import com.comics8.shared.ui.components.AppBadgeTone
+import com.comics8.shared.ui.components.AppCard
 import com.comics8.shared.ui.components.ErrorPane
 import com.comics8.shared.ui.components.LoadingPane
 import com.comics8.shared.ui.components.PageBar
+import com.comics8.shared.ui.icons.Download
+import com.comics8.shared.ui.icons.DownloadDone
+import com.comics8.shared.ui.theme.AppTheme
 import com.comics8.shared.ui.theme.LocalStrings
 
 @Composable
@@ -133,7 +132,7 @@ fun SeriesPane(
                             enabled = !state.episodeLoading,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                                .background(AppTheme.colors.cardSurfaceMuted)
                                 .padding(horizontal = 16.dp, vertical = 4.dp),
                         )
                     }
@@ -156,24 +155,15 @@ fun EpisodeCard(
     onPickArtist: (() -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = when {
-            highlighted -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-            episode.isRead -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+    AppCard(
+        containerColor = when {
+            highlighted -> AppTheme.colors.selectedContainer
+            episode.isRead -> AppTheme.colors.cardSurfaceMuted
+            else -> AppTheme.colors.cardSurfaceSubtle
         },
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (highlighted) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
-            },
-        ),
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
+        borderColor = if (highlighted) AppTheme.colors.selectedBorder else AppTheme.colors.borderSubtle,
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -184,8 +174,8 @@ fun EpisodeCard(
             Box(
                 modifier = Modifier
                     .size(width = 72.dp, height = 54.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                    .clip(AppTheme.shapes.compactControl)
+                    .background(AppTheme.colors.cardSurface),
             ) {
                 val thumbUrl = episode.thumbUrl
                 if (thumbUrl != null) {
@@ -230,21 +220,15 @@ fun EpisodeCard(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.padding(end = 6.dp),
                 ) {
-                    Text(
+                    AppBadge(
                         text = strings.badgeRead,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        tone = AppBadgeTone.SECONDARY,
                     )
                     val readAt = episode.readAt
                     if (readAt != null) {
                         Text(
                             text = UpdateDates.formatEpoch(readAt),
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                             modifier = Modifier.padding(top = 2.dp),
                         )

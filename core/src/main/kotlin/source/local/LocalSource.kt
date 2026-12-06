@@ -1,5 +1,6 @@
 package com.comics8.core.source.local
 
+import com.comics8.core.image.ImageCacheConfig
 import com.comics8.core.model.EpisodeItem
 import com.comics8.core.model.EpisodePage
 import com.comics8.core.model.ListingPage
@@ -158,17 +159,13 @@ class LocalSource(
             sourceId = id,
         )
 
-    private fun coverUrl(work: ScannedWork): String {
-        val episode = work.episodes.firstOrNull() ?: return ""
-        return previewUrl(episode, GRID_THUMB_PX)
-    }
+    private fun coverUrl(work: ScannedWork): String =
+        work.episodes.firstOrNull()?.let(::episodeThumb).orEmpty()
 
-    private fun episodeThumb(episode: ScannedEpisode): String = previewUrl(episode, EPISODE_THUMB_PX)
-
-    private fun previewUrl(episode: ScannedEpisode, thumbnailPx: Int): String = LocalPreviewUri.encode(
+    private fun episodeThumb(episode: ScannedEpisode): String = LocalPreviewUri.encode(
         episode.path,
         if (episode.kind == LocalEpisodeKind.ZIP) LocalPreviewUri.Kind.ZIP else LocalPreviewUri.Kind.FOLDER,
-        thumbnailPx,
+        ImageCacheConfig.STORAGE_THUMBNAIL_PX,
     )
 
     private fun pathFromToonId(toonId: String): File? {
@@ -181,8 +178,6 @@ class LocalSource(
     companion object {
         private val PREFIXES = listOf("zip:", "dir:", "series:")
         private const val PAGE_SIZE = 100
-        private const val GRID_THUMB_PX = 320
-        private const val EPISODE_THUMB_PX = 192
     }
 
     private fun pageCount(size: Int): Int = maxOf(1, (size + PAGE_SIZE - 1) / PAGE_SIZE)

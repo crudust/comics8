@@ -1,5 +1,6 @@
 package com.comics8.core.source.network
 
+import com.comics8.core.image.ImageCacheConfig
 import com.comics8.core.source.FetchSpec
 import com.comics8.core.source.FileRevision
 import com.comics8.core.source.HttpResult
@@ -271,6 +272,49 @@ class NetworkLibrarySourceTest {
         val episode = episodes.items.single()
         assertThat(episode.mtime).isEqualTo(epochMs)
         assertThat(episode.date).isNotNull()
+    }
+
+    @Test
+    fun sharesThumbnailUriBetweenListingAndFirstEpisodeForZipAndSeries() = runBlocking {
+        val backend = object : NetworkFileSystem {
+            override fun list(path: String): List<NetworkNode> = when (path) {
+                "" -> listOf(
+                    NetworkNode("Standalone.cbz", "Standalone.cbz", false, FileRevision(50L, 1_000L)),
+                    NetworkNode("Series", "Series", true, FileRevision(0L, 2_000L)),
+                )
+                "Series" -> listOf(
+                    NetworkNode("Series/01.cbz", "01.cbz", false, FileRevision(60L, 3_000L)),
+                    NetworkNode("Series/02", "02", true, FileRevision(0L, 4_000L)),
+                )
+                else -> emptyList()
+            }
+
+            override fun stat(path: String): NetworkNode? = when (path) {
+                "Standalone.cbz" -> NetworkNode("Standalone.cbz", "Standalone.cbz", false, FileRevision(50L, 1_000L))
+                else -> null
+            }
+
+            override fun open(path: String): InputStream = ByteArrayInputStream(ByteArray(0))
+            override fun openFile(path: String): OpenedNetworkFile = throw UnsupportedOperationException()
+        }
+        val config = testConfig("network-thumb-share-test")
+        val source = NetworkLibrarySource(config, backend)
+        try {
+            val items = source.loadListing("LIBRARY", 1, ThrowingHttp).items
+            val zipItem = items.first { it.title == "Standalone" }
+            val zipEpisode = source.loadEpisodes(zipItem, 1, ThrowingHttp).items.single()
+            assertThat(zipItem.thumbUrl).isEqualTo(zipEpisode.thumbUrl)
+            assertThat(NetworkImageUri.parse(zipItem.thumbUrl)?.thumbnailPx)
+                .isEqualTo(ImageCacheConfig.STORAGE_THUMBNAIL_PX)
+
+            val seriesItem = items.first { it.title == "Series" }
+            val seriesEpisodes = source.loadEpisodes(seriesItem, 1, ThrowingHttp).items
+            assertThat(seriesItem.thumbUrl).isEqualTo(seriesEpisodes.first().thumbUrl)
+            assertThat(NetworkImageUri.parse(seriesItem.thumbUrl)?.thumbnailPx)
+                .isEqualTo(ImageCacheConfig.STORAGE_THUMBNAIL_PX)
+        } finally {
+            NetworkSourceRuntime.remove(config.id)
+        }
     }
 
     private class FakeFs(private val zip: ByteArray) : NetworkFileSystem {

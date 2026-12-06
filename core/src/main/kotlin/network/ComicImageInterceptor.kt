@@ -1,6 +1,7 @@
 package com.comics8.core.network
 
 import com.comics8.core.source.SourceRegistry
+import okhttp3.Call
 import okhttp3.Interceptor
 import okhttp3.Request
 import okhttp3.Response
@@ -22,16 +23,33 @@ class ComicImageInterceptor(
     private val registry: SourceRegistry,
     private val maxFallbacks: Int = MAX_FALLBACKS_DEFAULT,
     private val clock: () -> Long = { System.currentTimeMillis() },
+    private val sleep: (Long) -> Unit = DEFAULT_SLEEP,
 ) : Interceptor {
     companion object {
         const val MAX_FALLBACKS_DEFAULT = 3
         const val MAX_MANUAL_FALLBACKS = 12
+        const val MAX_RATE_LIMIT_RETRIES = 2
+        internal val RATE_LIMIT_BACKOFF_MS = longArrayOf(300L, 700L)
+        private const val MIN_RETRY_AFTER_MS = 200L
+        private const val MAX_RETRY_AFTER_MS = 2_000L
+        private const val RATE_LIMIT_CANCEL_POLL_MS = 50L
+        private val DEFAULT_SLEEP: (Long) -> Unit = Thread::sleep
         const val HEADER_RETRY_MODE = "X-Comics8-Retry-Mode"
         const val RETRY_MODE_MANUAL = "manual"
         const val HOST_PREFERENCE_TTL_MS = 2 * 60 * 1000L
         const val HOST_DEMOTION_TTL_MS = 60 * 1000L
         const val SOFT_FAILURE_PROMOTE_THRESHOLD = 2
         private const val MAX_HOST_STATE_ENTRIES = 128
+
+        internal fun isRateLimitOrOverload(code: Int?): Boolean = code == 429 || code == 503
+
+        internal fun retryDelayMs(response: Response, attempt: Int): Long {
+            val retryAfterSeconds = response.header("Retry-After")?.trim()?.toDoubleOrNull()
+            if (retryAfterSeconds != null && retryAfterSeconds.isFinite() && retryAfterSeconds >= 0.0) {
+                return (retryAfterSeconds * 1000.0).toLong().coerceIn(MIN_RETRY_AFTER_MS, MAX_RETRY_AFTER_MS)
+            }
+            return RATE_LIMIT_BACKOFF_MS[attempt.coerceIn(0, RATE_LIMIT_BACKOFF_MS.lastIndex)]
+        }
 
         internal fun isUnrecoverableHostError(e: Throwable?): Boolean {
             var current = e
@@ -108,7 +126,7 @@ class ComicImageInterceptor(
                 triedPreferredUrl = preferredUrl
                 val prefReq = buildFallbackRequest(requestWithHeaders, preferredUrl)
                 var prefError: Exception? = null
-                val prefResp = try {
+                var prefResp = try {
                     chain.proceed(prefReq)
                 } catch (e: Exception) {
                     prefError = e
@@ -122,9 +140,37 @@ class ComicImageInterceptor(
                     degradedHosts.remove(pref.targetHost)
                     return prefResp!!
                 }
-                preferredHosts.remove(origHost, pref)
-                markDegraded(pref.targetHost)
-                prefResp?.close()
+                if (prefResp != null && isRateLimitOrOverload(prefResp.code)) {
+                    val delayMs = retryDelayMs(prefResp, 0)
+                    prefResp.close()
+                    prefResp = null
+                    if (!sleepForRetry(chain.call(), delayMs)) {
+                        throw IOException("Canceled")
+                    }
+                    val retryPrefResp = try {
+                        chain.proceed(prefReq)
+                    } catch (e: Exception) {
+                        prefError = e
+                        null
+                    }
+                    if (chain.call().isCanceled()) {
+                        retryPrefResp?.close()
+                        throw prefError ?: IOException("Canceled")
+                    }
+                    if (isUsableResponse(retryPrefResp)) {
+                        degradedHosts.remove(pref.targetHost)
+                        return retryPrefResp!!
+                    }
+                    preferredHosts.remove(origHost, pref)
+                    if (!isRateLimitOrOverload(retryPrefResp?.code)) {
+                        markDegraded(pref.targetHost)
+                    }
+                    retryPrefResp?.close()
+                } else {
+                    preferredHosts.remove(origHost, pref)
+                    markDegraded(pref.targetHost)
+                    prefResp?.close()
+                }
             }
         }
 
@@ -149,12 +195,49 @@ class ComicImageInterceptor(
             return response!!
         }
 
+        if (response != null && isRateLimitOrOverload(response.code)) {
+            for (attempt in 0 until MAX_RATE_LIMIT_RETRIES) {
+                val currentResp = response!!
+                val delayMs = retryDelayMs(currentResp, attempt)
+                currentResp.close()
+                response = null
+                if (!sleepForRetry(chain.call(), delayMs)) {
+                    throw IOException("Canceled")
+                }
+                firstError = null
+                response = try {
+                    chain.proceed(requestWithHeaders)
+                } catch (e: Exception) {
+                    firstError = e
+                    null
+                }
+                if (chain.call().isCanceled()) {
+                    response?.close()
+                    throw firstError ?: IOException("Canceled")
+                }
+                if (isUsableResponse(response)) {
+                    if (origHost != null) {
+                        degradedHosts.remove(origHost)
+                        clearSoftRecoveryForOrigin(origHost)
+                    }
+                    return response!!
+                }
+                if (response == null || !isRateLimitOrOverload(response.code)) {
+                    break
+                }
+            }
+        }
+
         val initialStatus = response?.code
         val initialError = firstError
         val initialWasHtml = response != null && isHtmlErrorResponse(response)
         val shouldTryFallback = !chain.call().isCanceled() && when {
             isManualRetry -> true
-            response != null -> initialStatus == 404 || (initialStatus ?: 0) >= 500 || initialStatus == 403 || initialWasHtml
+            response != null -> initialStatus == 404 ||
+                initialStatus == 429 ||
+                (initialStatus ?: 0) >= 500 ||
+                initialStatus == 403 ||
+                initialWasHtml
             initialError != null -> isUnrecoverableHostError(initialError)
             else -> false
         }
@@ -202,7 +285,7 @@ class ComicImageInterceptor(
                             origHost = origHost,
                             fbHost = fbHost,
                             isHardHostFailure = initialError != null ||
-                                (initialStatus != null && initialStatus >= 500) ||
+                                (initialStatus != null && initialStatus >= 500 && !isRateLimitOrOverload(initialStatus)) ||
                                 initialWasHtml,
                         )
                     }
@@ -249,7 +332,7 @@ class ComicImageInterceptor(
             .asSequence()
             .filter { it != originalUrl && it != triedPreferredUrl }
             .filter { candidate ->
-                if (!isManualRetry && initialStatus == 403) {
+                if (!isManualRetry && (initialStatus == 403 || initialStatus == 429)) {
                     val candHost = SourceRegistry.hostOf(candidate)
                     candHost != null && candHost != origHost
                 } else {
@@ -331,7 +414,34 @@ class ComicImageInterceptor(
     private fun isHardHostFailure(response: Response?, error: Exception?): Boolean {
         if (error != null && isUnrecoverableHostError(error)) return true
         if (response == null) return false
-        return response.code >= 500 || isHtmlErrorResponse(response)
+        return (response.code >= 500 && !isRateLimitOrOverload(response.code)) || isHtmlErrorResponse(response)
+    }
+
+    private fun sleepForRetry(call: Call, delayMs: Long): Boolean {
+        if (call.isCanceled()) return false
+        if (delayMs <= 0L) return true
+        if (sleep !== DEFAULT_SLEEP) {
+            try {
+                sleep(delayMs)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return false
+            }
+            return !call.isCanceled()
+        }
+        var remaining = delayMs
+        while (remaining > 0L) {
+            if (call.isCanceled()) return false
+            val step = minOf(remaining, RATE_LIMIT_CANCEL_POLL_MS)
+            try {
+                Thread.sleep(step)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return false
+            }
+            remaining -= step
+        }
+        return !call.isCanceled()
     }
 
     private fun <K : Any, V : Any> putBounded(

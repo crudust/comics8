@@ -15,26 +15,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
-import com.comics8.shared.ui.icons.CloudSync
-import com.comics8.shared.ui.icons.ContentCopy
-import com.comics8.shared.ui.icons.Devices
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,7 +43,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.comics8.core.app.SharedAppController
 import com.comics8.shared.ui.LocalPlatformUiBridge
+import com.comics8.shared.ui.components.AppBannerTone
+import com.comics8.shared.ui.components.AppCard
+import com.comics8.shared.ui.components.AppDialog
+import com.comics8.shared.ui.components.AppOutlinedTextField
+import com.comics8.shared.ui.components.AppPrimaryButton
+import com.comics8.shared.ui.components.AppSecondaryButton
+import com.comics8.shared.ui.components.AppStatusBanner
+import com.comics8.shared.ui.components.AppTextButton
 import com.comics8.shared.ui.components.StyledDropdownMenu
+import com.comics8.shared.ui.components.StyledDropdownMenuItem
+import com.comics8.shared.ui.icons.CloudSync
+import com.comics8.shared.ui.icons.ContentCopy
+import com.comics8.shared.ui.icons.Devices
+import com.comics8.shared.ui.theme.AppTheme
 import com.comics8.shared.ui.theme.LocalStrings
 import kotlinx.coroutines.delay
 
@@ -82,19 +85,11 @@ fun SectionTitle(title: String, icon: ImageVector) {
 @Composable
 fun SettingCard(
     modifier: Modifier = Modifier,
-    padding: Dp = 16.dp,
+    padding: Dp = AppTheme.dimens.cardPadding,
     spacedBy: Dp = 0.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-        ),
-        modifier = modifier.fillMaxWidth(),
-    ) {
+    AppCard(modifier = modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(padding),
             verticalArrangement = if (spacedBy > 0.dp) Arrangement.spacedBy(spacedBy) else Arrangement.Top,
@@ -111,21 +106,13 @@ fun SettingsCategoryCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-        ),
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick),
+    AppCard(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(AppTheme.dimens.cardPadding),
         ) {
             Box(
                 modifier = Modifier
@@ -210,14 +197,11 @@ fun <T> SettingDropdownRow(
 
         Box {
             Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.background.copy(alpha = 0.7f),
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                ),
+                shape = AppTheme.shapes.compactControl,
+                color = AppTheme.colors.fieldBackground,
+                border = BorderStroke(AppTheme.dimens.borderWidth, AppTheme.colors.borderStrong),
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(AppTheme.shapes.compactControl)
                     .clickable { expanded = true },
             ) {
                 Row(
@@ -245,25 +229,9 @@ fun <T> SettingDropdownRow(
                 onDismissRequest = { expanded = false },
             ) {
                 options.forEach { opt ->
-                    val isSelected = opt == selectedOption
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = optionLabel(opt),
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            )
-                        },
-                        trailingIcon = if (isSelected) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        } else null,
+                    StyledDropdownMenuItem(
+                        text = optionLabel(opt),
+                        selected = opt == selectedOption,
                         onClick = {
                             onSelect(opt)
                             expanded = false
@@ -314,140 +282,116 @@ fun PairingCodeDialog(
         }
     }
 
-    AlertDialog(
+    AppDialog(
         onDismissRequest = onDismiss,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Devices,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(24.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = strings.titlePairNewDevice,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    text = strings.hintPairingCodeGuide,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                val currentError = errorMessage
-                if (isLoading) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(100.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator()
-                    }
-                } else if (currentError != null) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f))
-                            .padding(12.dp),
-                    ) {
-                        Text(
-                            text = currentError,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                    }
-                } else {
-                    val formattedCode = if (code.length == 6) "${code.substring(0, 3)} ${code.substring(3)}" else code
-
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
-                        border = BorderStroke(
-                            1.dp,
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(16.dp),
-                        ) {
-                            Text(
-                                text = formattedCode,
-                                style = MaterialTheme.typography.headlineLarge,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.primary,
-                                letterSpacing = 4.sp,
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            val minutes = timeLeftSeconds / 60
-                            val seconds = timeLeftSeconds % 60
-                            val timerText = if (timeLeftSeconds > 0) {
-                                strings.labelPairingTimeLeft(minutes, seconds)
-                            } else {
-                                strings.errorPairingCodeExpired
-                            }
-                            Text(
-                                text = timerText,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (timeLeftSeconds > 0) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-                            )
-                        }
-                    }
-
-                    Row(
-                        horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        TextButton(
-                            onClick = {
-                                bridge.copyToClipboard("Pairing Code", code)
-                                bridge.showToast(strings.msgCopiedToClipboard)
-                                isCopied = true
-                            },
-                        ) {
-                            Icon(
-                                imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = if (isCopied) strings.msgCopiedToClipboard else strings.actionCopyCode,
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        }
-                    }
-                }
-            }
-        },
+        title = strings.titlePairNewDevice,
+        icon = Icons.Default.Devices,
         confirmButton = {
-            Button(onClick = { loadCode() }, enabled = !isLoading) {
-                Icon(imageVector = Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+            AppPrimaryButton(onClick = { loadCode() }, enabled = !isLoading) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(AppTheme.dimens.buttonIconSize),
+                )
                 Spacer(Modifier.width(6.dp))
                 Text(strings.actionIssueNewCode)
             }
         },
         dismissButton = {
-            OutlinedButton(onClick = onDismiss) {
+            AppSecondaryButton(onClick = onDismiss) {
                 Text(strings.actionClose)
             }
         },
-    )
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = strings.hintPairingCodeGuide,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            val currentError = errorMessage
+            if (isLoading) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(100.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator()
+                }
+            } else if (currentError != null) {
+                AppStatusBanner(
+                    message = currentError,
+                    tone = AppBannerTone.ERROR,
+                )
+            } else {
+                val formattedCode = if (code.length == 6) "${code.substring(0, 3)} ${code.substring(3)}" else code
+
+                AppCard(
+                    containerColor = AppTheme.colors.selectedContainer,
+                    borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(16.dp),
+                    ) {
+                        Text(
+                            text = formattedCode,
+                            style = MaterialTheme.typography.headlineLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.primary,
+                            letterSpacing = 4.sp,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        val minutes = timeLeftSeconds / 60
+                        val seconds = timeLeftSeconds % 60
+                        val timerText = if (timeLeftSeconds > 0) {
+                            strings.labelPairingTimeLeft(minutes, seconds)
+                        } else {
+                            strings.errorPairingCodeExpired
+                        }
+                        Text(
+                            text = timerText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (timeLeftSeconds > 0) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    AppTextButton(
+                        onClick = {
+                            bridge.copyToClipboard("Pairing Code", code)
+                            bridge.showToast(strings.msgCopiedToClipboard)
+                            isCopied = true
+                        },
+                    ) {
+                        Icon(
+                            imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(AppTheme.dimens.buttonIconSize),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (isCopied) strings.msgCopiedToClipboard else strings.actionCopyCode,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -464,107 +408,12 @@ fun ConnectDeviceDialog(
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var isError by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    AppDialog(
         onDismissRequest = onDismiss,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.CloudSync,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(24.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = if (useRecoveryKeyMode) strings.titleConnectWithMasterKey else strings.titleImportExistingData,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (!useRecoveryKeyMode) {
-                    Text(
-                        text = strings.hintInput6DigitCode,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-
-                    OutlinedTextField(
-                        value = pairingCodeInput,
-                        onValueChange = { input ->
-                            pairingCodeInput = input.filter { ch -> ch.isDigit() }.take(6)
-                        },
-                        placeholder = { Text(strings.placeholder6DigitCode, style = MaterialTheme.typography.bodyMedium) },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.headlineSmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center,
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    Row(
-                        horizontalArrangement = Arrangement.End,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        TextButton(onClick = { useRecoveryKeyMode = true }) {
-                            Text(strings.actionSwitchToMasterKeyMode, style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                } else {
-                    Text(
-                        text = strings.hintMasterKeyGuide,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-
-                    OutlinedTextField(
-                        value = recoveryKeyInput,
-                        onValueChange = { recoveryKeyInput = it.trim().uppercase() },
-                        placeholder = { Text(strings.placeholderMasterKey, style = MaterialTheme.typography.bodySmall) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    Row(
-                        horizontalArrangement = Arrangement.End,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        TextButton(onClick = { useRecoveryKeyMode = false }) {
-                            Text(strings.actionSwitchToPairingCodeMode, style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                }
-
-                val currentStatus = statusMessage
-                if (currentStatus != null) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(
-                                if (isError) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
-                                else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-                            )
-                            .padding(10.dp),
-                    ) {
-                        Text(
-                            text = currentStatus,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                    }
-                }
-            }
-        },
+        title = if (useRecoveryKeyMode) strings.titleConnectWithMasterKey else strings.titleImportExistingData,
+        icon = Icons.Default.CloudSync,
         confirmButton = {
-            Button(
+            AppPrimaryButton(
                 onClick = {
                     isConnecting = true
                     statusMessage = null
@@ -604,7 +453,7 @@ fun ConnectDeviceDialog(
             ) {
                 if (isConnecting) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(AppTheme.dimens.buttonIconSize),
                         strokeWidth = 2.dp,
                         color = MaterialTheme.colorScheme.onPrimary,
                     )
@@ -616,9 +465,77 @@ fun ConnectDeviceDialog(
             }
         },
         dismissButton = {
-            OutlinedButton(onClick = onDismiss) {
+            AppSecondaryButton(onClick = onDismiss) {
                 Text(strings.actionCancel)
             }
         },
-    )
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (!useRecoveryKeyMode) {
+                Text(
+                    text = strings.hintInput6DigitCode,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                AppOutlinedTextField(
+                    value = pairingCodeInput,
+                    onValueChange = { input ->
+                        pairingCodeInput = input.filter { ch -> ch.isDigit() }.take(6)
+                    },
+                    placeholder = { Text(strings.placeholder6DigitCode, style = MaterialTheme.typography.bodyMedium) },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.headlineSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.End,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    AppTextButton(onClick = { useRecoveryKeyMode = true }) {
+                        Text(strings.actionSwitchToMasterKeyMode, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            } else {
+                Text(
+                    text = strings.hintMasterKeyGuide,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                AppOutlinedTextField(
+                    value = recoveryKeyInput,
+                    onValueChange = { recoveryKeyInput = it.trim().uppercase() },
+                    placeholder = { Text(strings.placeholderMasterKey, style = MaterialTheme.typography.bodySmall) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.End,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    AppTextButton(onClick = { useRecoveryKeyMode = false }) {
+                        Text(strings.actionSwitchToPairingCodeMode, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+
+            val currentStatus = statusMessage
+            if (currentStatus != null) {
+                AppStatusBanner(
+                    message = currentStatus,
+                    tone = if (isError) AppBannerTone.ERROR else AppBannerTone.INFO,
+                )
+            }
+        }
+    }
 }

@@ -33,19 +33,15 @@ import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material3.BottomSheetDefaults
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -90,17 +86,22 @@ import com.comics8.core.image.ReaderDecodeSizing
 import com.comics8.shared.image.ReaderCropRectCache
 import com.comics8.shared.image.readerImageSizing
 import com.comics8.shared.image.toCoilSize
+import com.comics8.shared.ui.components.AppPrimaryButton
+import com.comics8.shared.ui.components.AppSecondaryButton
+import com.comics8.shared.ui.components.AppToastPill
 import com.comics8.shared.ui.components.EpisodeBoundaryPrompt
 import com.comics8.shared.ui.components.ErrorPane
 import com.comics8.shared.ui.components.LoadingPane
 import com.comics8.shared.ui.components.TopBar
 import com.comics8.shared.ui.image.ReaderImage
 import com.comics8.shared.ui.settings.ReaderSettingsPane
+import com.comics8.shared.ui.theme.AppTheme
 import com.comics8.shared.ui.theme.LocalStrings
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 data class ReaderPlatformConfig(
     val scrollContentWidthFraction: Float = 1f,
@@ -273,19 +274,7 @@ fun SharedReaderPane(
                 .padding(top = 28.dp),
         ) {
             if (toast != null) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.92f),
-                    shadowElevation = 6.dp,
-                ) {
-                    Text(
-                        text = toast,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.inverseOnSurface,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                    )
-                }
+                AppToastPill(toast)
             }
         }
     }
@@ -494,6 +483,8 @@ private fun SharedReaderScrollPane(
             }
         }
 
+        var pageJumpJob by remember { mutableStateOf<Job?>(null) }
+
         SharedReaderOverlayControls(
             state = state,
             controller = controller,
@@ -504,7 +495,8 @@ private fun SharedReaderScrollPane(
             maxPages = totalImages,
             onPageChange = { targetPage ->
                 val pageIdx = (targetPage - 1).coerceIn(0, (totalImages - 1).coerceAtLeast(0))
-                scope.launch { listState.scrollToItem(firstItemOfImage(pageIdx)) }
+                pageJumpJob?.cancel()
+                pageJumpJob = scope.launch { listState.scrollToItem(firstItemOfImage(pageIdx)) }
             },
         )
     }
@@ -518,6 +510,7 @@ private fun SharedReaderPagedLayout(
     pagerState: PagerState,
     isR2L: Boolean,
     currentRangeText: String,
+    rangeTextForPage: ((Int) -> String)? = null,
     pagedModifier: @Composable (
         pagerState: PagerState,
         isR2L: Boolean,
@@ -684,17 +677,21 @@ private fun SharedReaderPagedLayout(
             },
         )
 
+        var pageJumpJob by remember { mutableStateOf<Job?>(null) }
+
         SharedReaderOverlayControls(
             state = state,
             controller = controller,
             config = config,
             controlsVisible = controlsVisible,
             currentRangeText = currentRangeText,
+            rangeTextForPage = rangeTextForPage,
             currentPage = pagerState.currentPage + 1,
             maxPages = pagerState.pageCount,
             onPageChange = { targetPage ->
                 val pageIdx = (targetPage - 1).coerceIn(0, (pagerState.pageCount - 1).coerceAtLeast(0))
-                scope.launch { pagerState.scrollToPage(pageIdx) }
+                pageJumpJob?.cancel()
+                pageJumpJob = scope.launch { pagerState.scrollToPage(pageIdx) }
             },
         )
     }
@@ -987,15 +984,7 @@ private fun SharedReaderDualPagePane(
         )
 
         val currentRangeText = remember(currentSpreadObj, state.readerImages.size, isR2L) {
-            when (currentSpreadObj) {
-                is DualSpread.Single -> "${currentSpreadObj.index + 1} / ${state.readerImages.size}"
-                is DualSpread.Dual -> {
-                    val i1 = currentSpreadObj.firstIndex + 1
-                    val i2 = currentSpreadObj.secondIndex + 1
-                    if (isR2L) "$i2-$i1 / ${state.readerImages.size}" else "$i1-$i2 / ${state.readerImages.size}"
-                }
-                null -> ""
-            }
+            formatDualSpreadRangeText(currentSpreadObj, state.readerImages.size, isR2L)
         }
 
         SharedReaderPagedLayout(
@@ -1005,6 +994,9 @@ private fun SharedReaderDualPagePane(
             pagerState = pagerState,
             isR2L = isR2L,
             currentRangeText = currentRangeText,
+            rangeTextForPage = { page ->
+                formatDualSpreadRangeText(currentSpreads.getOrNull(page - 1), state.readerImages.size, isR2L)
+            },
             pagedModifier = pagedModifier,
             onRegisterNavActions = onRegisterNavActions,
             modifier = Modifier.fillMaxSize(),
@@ -1139,6 +1131,20 @@ private fun RowScope.DualPageSlot(
     }
 }
 
+private fun formatDualSpreadRangeText(
+    spread: DualSpread?,
+    totalImages: Int,
+    isR2L: Boolean,
+): String = when (spread) {
+    is DualSpread.Single -> "${spread.index + 1} / $totalImages"
+    is DualSpread.Dual -> {
+        val i1 = spread.firstIndex + 1
+        val i2 = spread.secondIndex + 1
+        if (isR2L) "$i2-$i1 / $totalImages" else "$i1-$i2 / $totalImages"
+    }
+    null -> ""
+}
+
 @Composable
 private fun BoxScope.SharedReaderOverlayControls(
     state: AppUiState,
@@ -1149,11 +1155,12 @@ private fun BoxScope.SharedReaderOverlayControls(
     currentPage: Int,
     maxPages: Int,
     onPageChange: (Int) -> Unit,
+    rangeTextForPage: ((Int) -> String)? = null,
 ) {
     if (!controlsVisible && state.readerImages.isNotEmpty() && currentRangeText.isNotEmpty()) {
         Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+            shape = AppTheme.shapes.control,
+            color = AppTheme.colors.overlayScrimChip,
             modifier = Modifier
                 .align(config.indicatorAlignment)
                 .then(if (config.applyNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
@@ -1192,6 +1199,7 @@ private fun BoxScope.SharedReaderOverlayControls(
         SharedReaderBottomBar(
             config = config,
             currentRangeText = currentRangeText,
+            rangeTextForPage = rangeTextForPage,
             currentPage = currentPage,
             maxPages = maxPages,
             hasPrevEpisode = state.hasPrevEpisode,
@@ -1217,30 +1225,47 @@ private fun SharedReaderBottomBar(
     onNextEp: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    rangeTextForPage: ((Int) -> String)? = null,
 ) {
     val strings = LocalStrings.current
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.95f))
+            .background(AppTheme.colors.overlayBar)
             .then(if (config.applyNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
             .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
         if (maxPages > 1) {
+            var scrubbingPage by remember(maxPages) { mutableStateOf<Int?>(null) }
+            val displayedPage = (scrubbingPage ?: currentPage).coerceIn(1, maxPages)
+            val displayedRangeText = scrubbingPage
+                ?.let { preview ->
+                    rangeTextForPage?.invoke(preview)?.takeIf { it.isNotEmpty() } ?: "$preview / $maxPages"
+                }
+                ?: currentRangeText
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth(config.bottomBarWidthFraction),
             ) {
                 Text(
-                    text = currentRangeText,
+                    text = displayedRangeText,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(end = 8.dp),
                 )
                 Slider(
-                    value = currentPage.coerceIn(1, maxPages).toFloat(),
-                    onValueChange = { onPageChange(it.toInt()) },
+                    value = displayedPage.toFloat(),
+                    onValueChange = { raw ->
+                        scrubbingPage = raw.roundToInt().coerceIn(1, maxPages)
+                    },
+                    onValueChangeFinished = {
+                        val target = scrubbingPage
+                        scrubbingPage = null
+                        if (target != null && target != currentPage) {
+                            onPageChange(target)
+                        }
+                    },
                     valueRange = 1f..maxPages.toFloat(),
                     modifier = Modifier.weight(1f),
                 )
@@ -1253,35 +1278,32 @@ private fun SharedReaderBottomBar(
                 .fillMaxWidth(config.bottomBarWidthFraction)
                 .padding(top = 2.dp),
         ) {
-            OutlinedButton(
+            AppSecondaryButton(
                 onClick = onPrevEp,
                 enabled = hasPrevEpisode,
-                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.weight(1f),
             ) {
                 if (config.showBottomBarIcons) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(AppTheme.dimens.buttonIconSize))
                     Spacer(Modifier.width(6.dp))
                 }
                 Text(strings.actionPrevEpisode)
             }
-            Button(
+            AppPrimaryButton(
                 onClick = onClose,
-                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.weight(1f),
             ) {
                 Text(strings.actionEpisodeList)
             }
-            OutlinedButton(
+            AppSecondaryButton(
                 onClick = onNextEp,
                 enabled = hasNextEpisode,
-                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.weight(1f),
             ) {
                 Text(strings.actionNextEpisode)
                 if (config.showBottomBarIcons) {
                     Spacer(Modifier.width(6.dp))
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(AppTheme.dimens.buttonIconSize))
                 }
             }
         }
@@ -1314,20 +1336,20 @@ private fun SharedReaderFooter(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            OutlinedButton(
+            AppSecondaryButton(
                 onClick = onPrev,
                 enabled = state.hasPrevEpisode,
                 modifier = Modifier.weight(1f),
             ) {
                 Text(strings.actionPrevEpisode)
             }
-            Button(
+            AppPrimaryButton(
                 onClick = onClose,
                 modifier = Modifier.weight(1f),
             ) {
                 Text(strings.actionEpisodeList)
             }
-            OutlinedButton(
+            AppSecondaryButton(
                 onClick = onNext,
                 enabled = state.hasNextEpisode,
                 modifier = Modifier.weight(1f),
