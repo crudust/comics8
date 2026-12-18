@@ -10,7 +10,8 @@ object ImageCacheConfig {
     const val THUMBNAIL_DISK_CACHE_MAX_BYTES: Long = 100L * 1024L * 1024L
     const val THUMBNAIL_DISK_CACHE_TARGET_BYTES: Long = 80L * 1024L * 1024L
     const val THUMBNAIL_MAX_EDGE_PX: Int = 480
-    const val STORAGE_THUMBNAIL_PX: Int = 192
+    /** Short-edge target for cached local/network thumbnails; paired with 2:1 crop cap <= [THUMBNAIL_MAX_EDGE_PX]. */
+    const val STORAGE_THUMBNAIL_PX: Int = 240
     const val DESKTOP_MEMORY_CACHE_MAX_BYTES: Long = 96L * 1024L * 1024L
     const val DESKTOP_SKIA_CPU_RESOURCE_CACHE_MAX_BYTES: Int = 16 * 1024 * 1024
     const val DESKTOP_SKIA_GPU_RESOURCE_CACHE_LIMIT_PROP: String = "32M"

@@ -4,7 +4,7 @@
  *
  * The extension cannot read `examples/sources/*.js` from a packaged build, so each reference plugin
  * is inlined as a string module. `examples/sources/peppercarrot.js` stays the single source of truth
- * for the plugin-host tests; run `pnpm sync:builtin` after editing it.
+ * for the plugin-host tests; run `npm run sync:builtin` after editing it.
  *
  * The generated bundles are **test fixtures only**: `src/sources/builtin/index.ts` registers no
  * built-in source, so the extension ships without any comic source and every installed plugin can
@@ -87,7 +87,7 @@ export const ${moduleName}Source = {
         console.log(`ok src/sources/builtin/${moduleName}.ts`);
       } else {
         drifted = true;
-        console.error(`drift src/sources/builtin/${moduleName}.ts (run pnpm sync:builtin)`);
+        console.error(`drift src/sources/builtin/${moduleName}.ts (run npm run sync:builtin)`);
       }
     } else {
       await writeFile(target, contents, "utf8");
@@ -116,7 +116,7 @@ export const BUILTIN_SOURCES: readonly BuiltinSource[] = [];
       console.log("ok src/sources/builtin/index.ts");
     } else {
       drifted = true;
-      console.error("drift src/sources/builtin/index.ts (run pnpm sync:builtin)");
+      console.error("drift src/sources/builtin/index.ts (run npm run sync:builtin)");
     }
     if (drifted) process.exitCode = 1;
   } else {

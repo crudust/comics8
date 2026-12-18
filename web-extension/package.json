@@ -1,7 +1,7 @@
 {
   "name": "comics8-web-extension",
   "private": true,
-  "version": "0.2.71",
+  "version": "0.2.72",
   "type": "module",
   "description": "Comics8 browser extension: JS source plugins, local/WebDAV storage, sync client and web reader",
   "scripts": {
@@ -37,11 +37,7 @@
     "vitest": "^5.1.0"
   },
   "overrides": {
-    "deepmerge": "4.1.2"
-  },
-  "pnpm": {
-    "overrides": {
-      "deepmerge": "4.1.2"
-    }
+    "deepmerge": "4.1.2",
+    "css-what": "^8.1.0"
   }
 }

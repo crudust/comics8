@@ -14,6 +14,7 @@ import com.comics8.core.image.isOutOfMemoryFailure
 import com.comics8.core.model.ImageTile
 import com.comics8.core.model.ReaderTiles
 import com.comics8.core.source.local.ThumbEncoder
+import com.comics8.core.source.local.ThumbSizing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -35,34 +36,99 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
 object SkiaThumbEncoder : ThumbEncoder {
-    override fun webp(bytes: ByteArray, longEdgePx: Int, quality: Int): ByteArray {
+    override fun webp(bytes: ByteArray, shortEdgePx: Int, quality: Int): ByteArray {
         val q = quality.coerceIn(1, 100)
-        val src = decodeToSkiaImage(bytes, maxLongEdgePx = longEdgePx) ?: error("decode failed")
+        val src = decodeForThumb(bytes, shortEdgePx) ?: error("decode failed")
         src.use {
             val w = src.width.coerceAtLeast(1)
             val h = src.height.coerceAtLeast(1)
-            val longEdge = maxOf(w, h)
-            val scale = if (longEdge <= longEdgePx) 1.0 else longEdgePx.toDouble() / longEdge
-            val tw = (w * scale).toInt().coerceAtLeast(1)
-            val th = (h * scale).toInt().coerceAtLeast(1)
-            return if (tw == w && th == h) {
-                src.encodeWebp(q)
-            } else {
-                Surface.makeRasterN32Premul(tw, th).use { surface ->
-                    surface.canvas.clear(0xFFFFFFFF.toInt())
-                    surface.canvas.drawImageRect(
-                        src,
-                        Rect.makeWH(w.toFloat(), h.toFloat()),
-                        Rect.makeWH(tw.toFloat(), th.toFloat()),
-                        SamplingMode.LINEAR,
-                        null,
-                        true,
+            val plan = ThumbSizing.compute(w, h, shortEdgePx)
+            if (
+                plan.cropLeft == 0 &&
+                plan.cropTop == 0 &&
+                plan.targetWidth == w &&
+                plan.targetHeight == h
+            ) {
+                return src.encodeWebp(q)
+            }
+
+            var current: Image = src
+            var curW = plan.cropWidth
+            var curH = plan.cropHeight
+            var srcRect = Rect.makeXYWH(
+                plan.cropLeft.toFloat(),
+                plan.cropTop.toFloat(),
+                plan.cropWidth.toFloat(),
+                plan.cropHeight.toFloat(),
+            )
+            try {
+                while (curW / 2 >= plan.targetWidth && curH / 2 >= plan.targetHeight) {
+                    val nextW = (curW / 2).coerceAtLeast(1)
+                    val nextH = (curH / 2).coerceAtLeast(1)
+                    val halved = renderThumbSurface(
+                        current = current,
+                        srcRect = srcRect,
+                        targetWidth = nextW,
+                        targetHeight = nextH,
+                        samplingMode = SamplingMode.LINEAR,
                     )
-                    surface.makeImageSnapshot().use { it.encodeWebp(q) }
+                    if (current !== src) current.close()
+                    current = halved
+                    curW = nextW
+                    curH = nextH
+                    srcRect = Rect.makeWH(curW.toFloat(), curH.toFloat())
                 }
+                return if (current !== src && curW == plan.targetWidth && curH == plan.targetHeight) {
+                    current.encodeWebp(q)
+                } else {
+                    val finalSampling = if (curW == plan.targetWidth && curH == plan.targetHeight) {
+                        SamplingMode.LINEAR
+                    } else {
+                        SamplingMode.MITCHELL
+                    }
+                    renderThumbSurface(
+                        current = current,
+                        srcRect = srcRect,
+                        targetWidth = plan.targetWidth,
+                        targetHeight = plan.targetHeight,
+                        samplingMode = finalSampling,
+                    ).use { it.encodeWebp(q) }
+                }
+            } finally {
+                if (current !== src) current.close()
             }
         }
     }
+
+    private fun renderThumbSurface(
+        current: Image,
+        srcRect: Rect,
+        targetWidth: Int,
+        targetHeight: Int,
+        samplingMode: SamplingMode,
+    ): Image = Surface.makeRasterN32Premul(targetWidth, targetHeight).use { surface ->
+        surface.canvas.clear(0xFFFFFFFF.toInt())
+        surface.canvas.drawImageRect(
+            current,
+            srcRect,
+            Rect.makeWH(targetWidth.toFloat(), targetHeight.toFloat()),
+            samplingMode,
+            null,
+            true,
+        )
+        surface.makeImageSnapshot()
+    }
+
+    private fun decodeForThumb(bytes: ByteArray, shortEdgePx: Int): Image? =
+        try {
+            Image.makeFromEncoded(bytes)
+        } catch (t: Throwable) {
+            if (t.isOutOfMemoryFailure() || t is VirtualMachineError) throw t
+            MacNativeAvifDecoder.decodeImageForThumb(bytes, shortEdgePx)
+                ?: AvifDecoder.decodeBuffer(bytes)?.let { decoded ->
+                    writeAvifToSkiaBitmap(decoded).use { Image.makeFromBitmap(it) }
+                }
+        }
 
     private fun Image.encodeWebp(quality: Int): ByteArray {
         val data = encodeToData(EncodedImageFormat.WEBP, quality) ?: error("webp encode failed")

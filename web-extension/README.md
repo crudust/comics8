@@ -5,14 +5,14 @@ Android/Desktop apps, reads **ZIP/CBZ and WebDAV** libraries, renders chapters i
 webtoon** viewer, and syncs reading progress with the Comics8 backend.
 
 ```sh
-pnpm install
-pnpm dev        # CRXJS dev server; load ./dist as an unpacked extension
-pnpm build      # production build in ./dist
-pnpm typecheck  # tsc --noEmit
-pnpm check      # svelte-check (Svelte + TS diagnostics)
-pnpm test       # vitest (pure logic)
-pnpm test:state # vitest, Svelte runes store (`state-*.test.ts`)
-pnpm test:views # vitest, DOM + client build of Svelte (component tests)
+npm install
+npm run dev        # CRXJS dev server; load ./dist as an unpacked extension
+npm run build      # production build in ./dist
+npm run typecheck  # tsc --noEmit
+npm run check      # svelte-check (Svelte + TS diagnostics)
+npm test           # vitest (pure logic)
+npm run test:state # vitest, Svelte runes store (`state-*.test.ts`)
+npm run test:views # vitest, DOM + client build of Svelte (component tests)
 ```
 
 ## Layout
@@ -269,23 +269,23 @@ fixtures**: `src/sources/builtin/index.ts` exports an empty `BUILTIN_SOURCES`, s
 no comic source at all and every installed `.js` plugin shows up in the source manager as removable.
 
 ```sh
-pnpm sync:builtin          # regenerate
-pnpm sync:builtin:check    # verify no drift (CI)
+npm run sync:builtin          # regenerate
+npm run sync:builtin:check    # verify no drift (CI)
 ```
 
 ## Development
 
 ```sh
-pnpm install
-pnpm typecheck
-pnpm check
-pnpm test
-pnpm test:state
-pnpm test:views
-pnpm build
+npm install
+npm run typecheck
+npm run check
+npm test
+npm run test:state
+npm run test:views
+npm run build
 ```
 
-`pnpm dev` runs the CRXJS dev server with HMR and writes an unpacked extension to `dist/`; reload it
+`npm run dev` runs the CRXJS dev server with HMR and writes an unpacked extension to `dist/`; reload it
 from `chrome://extensions`. Tests run under Node with `linkedom` for HTML and `@xmldom/xmldom` for XML
 (`tests/harness.ts`), plus a fake `chrome` for the worker contract
 (`tests/background-service-worker.test.ts`); the extension itself uses the browser's native DOM and

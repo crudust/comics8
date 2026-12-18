@@ -3,6 +3,7 @@ package com.comics8.shared.image
 import coil3.asImage
 import coil3.decode.DecodeResult
 import coil3.request.Options
+import com.comics8.core.source.local.ThumbSizing
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
@@ -130,6 +131,29 @@ internal object MacNativeAvifDecoder {
         } ?: return null
         return bitmap.use { Image.makeFromBitmap(it) }
     }
+
+    fun decodeImageForThumb(bytes: ByteArray, shortEdgePx: Int): Image? {
+        if (!isAvailable || bytes.isEmpty()) return null
+        val (bitmap, _) = decodeProbed(bytes) { srcW, srcH ->
+            val plan = ThumbSizing.compute(srcW, srcH, shortEdgePx)
+            val desiredScale = minOf(1.0, plan.targetWidth.toDouble() / plan.cropWidth)
+            val longEdge = maxOf(srcW, srcH)
+            val maxAllowedScale = if (longEdge > MAX_THUMB_AVIF_DECODE_EDGE_PX) {
+                MAX_THUMB_AVIF_DECODE_EDGE_PX.toDouble() / longEdge
+            } else {
+                1.0
+            }
+            val scale = minOf(desiredScale, maxAllowedScale)
+            if (scale >= 1.0) {
+                srcW to srcH
+            } else {
+                (srcW * scale).roundToInt().coerceAtLeast(1) to (srcH * scale).roundToInt().coerceAtLeast(1)
+            }
+        } ?: return null
+        return bitmap.use { Image.makeFromBitmap(it) }
+    }
+
+    private const val MAX_THUMB_AVIF_DECODE_EDGE_PX = 4096
 
     private inline fun decodeProbed(
         bytes: ByteArray,

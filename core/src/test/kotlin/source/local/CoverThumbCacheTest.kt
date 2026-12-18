@@ -12,11 +12,11 @@ class CoverThumbCacheTest {
         val dir = createTempDirectory("thumbs").toFile()
         dir.deleteOnExit()
         val received = mutableListOf<Triple<ByteArray, Int, Int>>()
-        val encoder = ThumbEncoder { bytes, longEdgePx, quality ->
-            received += Triple(bytes, longEdgePx, quality)
+        val encoder = ThumbEncoder { bytes, shortEdgePx, quality ->
+            received += Triple(bytes, shortEdgePx, quality)
             "webp-out".toByteArray()
         }
-        val cache = CoverThumbCache(dir, encoder, longEdgePx = 320, quality = 80)
+        val cache = CoverThumbCache(dir, encoder, shortEdgePx = 320, quality = 80)
         val key = ThumbKey("/comics/cover.jpg", FileRevision(12L, 100L))
         val created = cache.getOrCreate(key) { "full-image".toByteArray() }
 
@@ -168,7 +168,7 @@ class CoverThumbCacheTest {
         assertThat(attempts).isEqualTo(1)
 
         // Force retry succeeds
-        val created = cache.getOrCreate(key, requestedLongEdgePx = 320, forceRetry = true) {
+        val created = cache.getOrCreate(key, requestedShortEdgePx = 320, forceRetry = true) {
             attempts++
             byteArrayOf(1)
         }

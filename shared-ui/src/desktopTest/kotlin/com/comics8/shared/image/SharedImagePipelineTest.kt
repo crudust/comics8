@@ -23,6 +23,7 @@ import com.comics8.core.source.local.ZipImageUri
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.Paint
@@ -405,6 +406,47 @@ class SharedImagePipelineTest {
             assertThat((rightDown ushr 8) and 0xFF).isGreaterThan(240)
         } finally {
             downBmp.close()
+        }
+    }
+
+    @Test
+    fun skiaThumbEncoderTargetsShortEdgeCapsAspectAndUsesMipmapAntiAliasing() {
+        fun solidPng(w: Int, h: Int): ByteArray = Surface.makeRasterN32Premul(w, h).use { s ->
+            s.canvas.clear(0xFF336699.toInt())
+            s.makeImageSnapshot().use { it.encodeToData(EncodedImageFormat.PNG, 100)!!.bytes }
+        }
+
+        fun decodeDims(webp: ByteArray): Pair<Int, Int> = Image.makeFromEncoded(webp).use { it.width to it.height }
+
+        assertThat(decodeDims(SkiaThumbEncoder.webp(solidPng(1400, 2000), 240, 80))).isEqualTo(240 to 343)
+        assertThat(decodeDims(SkiaThumbEncoder.webp(solidPng(2000, 1414), 240, 80))).isEqualTo(339 to 240)
+        assertThat(decodeDims(SkiaThumbEncoder.webp(solidPng(800, 4000), 240, 80))).isEqualTo(240 to 480)
+        assertThat(decodeDims(SkiaThumbEncoder.webp(solidPng(40, 30), 240, 80))).isEqualTo(40 to 30)
+
+        // 1px alternating black/white vertical stripes: mipmap downscale averages to mid-gray instead of aliasing.
+        val stripePng = Surface.makeRasterN32Premul(1600, 1600).use { s ->
+            val black = Paint().apply { color = 0xFF000000.toInt() }
+            val white = Paint().apply { color = 0xFFFFFFFF.toInt() }
+            for (x in 0 until 1600) {
+                s.canvas.drawRect(Rect.makeXYWH(x.toFloat(), 0f, 1f, 1600f), if (x % 2 == 0) black else white)
+            }
+            s.makeImageSnapshot().use { it.encodeToData(EncodedImageFormat.PNG, 100)!!.bytes }
+        }
+        val downscaledWebp = SkiaThumbEncoder.webp(stripePng, 240, 80)
+        Image.makeFromEncoded(downscaledWebp).use { img ->
+            assertThat(img.width).isEqualTo(240)
+            assertThat(img.height).isEqualTo(240)
+            Bitmap.makeFromImage(img).use { bmp ->
+                for (x in 40..200 step 13) {
+                    val c = bmp.getColor(x, 120)
+                    val r = (c ushr 16) and 0xFF
+                    val g = (c ushr 8) and 0xFF
+                    val b = c and 0xFF
+                    assertThat(r).isIn(90..165)
+                    assertThat(g).isIn(90..165)
+                    assertThat(b).isIn(90..165)
+                }
+            }
         }
     }
 }

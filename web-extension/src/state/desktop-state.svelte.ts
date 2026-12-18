@@ -132,6 +132,7 @@ import {
   formatProgressBadge,
   historyProgress,
   hostOfOrigin,
+  isAscendingOrder,
   isCountedTotal,
   isNewerVersion,
   needsEpisodeSync,
@@ -1330,7 +1331,7 @@ export class DesktopStore {
           ? (episodes.find((ep) => ep.wrId === historyWrId) ?? null)
           : null;
         const fallback =
-          this.episodeSortOrder === "OLDEST"
+          isAscendingOrder(this.episodeSortOrder)
             ? (episodes[0] ?? null)
             : (episodes[episodes.length - 1] ?? episodes[0] ?? null);
         const target = matchedLast ?? matchedHistory ?? fallback;
@@ -2784,7 +2785,7 @@ export class DesktopStore {
           sampleToonIds: sampleIds,
           sampleTitles,
           displayName: loaded?.meta?.displayName ?? "",
-          catalogs: loaded?.meta?.catalogs?.map((c) => `${c.id}:${c.title}`) ?? [],
+          catalogs: loaded?.meta?.catalogs?.map((c) => `${c.id}:${c.label}`) ?? [],
           episodePageSize: loaded?.meta?.episodePageSize ?? 0,
           sampleWorks,
         });

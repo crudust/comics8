@@ -13,7 +13,7 @@ data class ThumbKey(val path: String, val revision: FileRevision)
 class CoverThumbCache(
     private val dir: File,
     private val encoder: ThumbEncoder,
-    private val longEdgePx: Int = ImageCacheConfig.STORAGE_THUMBNAIL_PX,
+    private val shortEdgePx: Int = ImageCacheConfig.STORAGE_THUMBNAIL_PX,
     private val quality: Int = 80,
     private val maxSizeBytes: Long = ImageCacheConfig.THUMBNAIL_DISK_CACHE_MAX_BYTES,
     private val targetSizeBytes: Long = ImageCacheConfig.THUMBNAIL_DISK_CACHE_TARGET_BYTES,
@@ -35,19 +35,19 @@ class CoverThumbCache(
         failures.clear()
     }
 
-    fun fileFor(key: ThumbKey, requestedLongEdgePx: Int = longEdgePx): File =
-        File(dir, "${hash(key, requestedLongEdgePx)}.webp")
+    fun fileFor(key: ThumbKey, requestedShortEdgePx: Int = shortEdgePx): File =
+        File(dir, "${hash(key, requestedShortEdgePx)}.webp")
 
     fun getOrCreate(key: ThumbKey, decodeFull: () -> ByteArray): File =
-        getOrCreate(key, longEdgePx, forceRetry = false, decodeFull)
+        getOrCreate(key, shortEdgePx, forceRetry = false, decodeFull)
 
     fun getOrCreate(
         key: ThumbKey,
-        requestedLongEdgePx: Int,
+        requestedShortEdgePx: Int,
         forceRetry: Boolean = false,
         decodeFull: () -> ByteArray,
     ): File {
-        val size = requestedLongEdgePx.coerceIn(64, 1024)
+        val size = requestedShortEdgePx.coerceIn(64, 1024)
         val dest = fileFor(key, size)
         val lock = locks[(dest.name.hashCode() and Int.MAX_VALUE) % locks.size]
         lock.lockInterruptibly()
@@ -117,9 +117,9 @@ class CoverThumbCache(
         }
     }
 
-    private fun hash(key: ThumbKey, requestedLongEdgePx: Int): String {
+    private fun hash(key: ThumbKey, requestedShortEdgePx: Int): String {
         val raw = "${key.path}|${key.revision.sizeBytes}|${key.revision.modifiedAtEpochMs}|" +
-            "${key.revision.entityTag.orEmpty()}|$requestedLongEdgePx"
+            "${key.revision.entityTag.orEmpty()}|short|$requestedShortEdgePx"
         val md = sha256Digest.get()
         md.reset()
         val digest = md.digest(raw.toByteArray(Charsets.UTF_8))

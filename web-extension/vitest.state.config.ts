@@ -9,7 +9,7 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
  * separate config so the default suite stays a plain-Node logic suite. No DOM is required:
  * the store is state + pure rules, and the tests assert decisions, not rendering.
  *
- *   pnpm test:state
+ *   npm run test:state
  */
 export default defineConfig({
   plugins: [svelte()],

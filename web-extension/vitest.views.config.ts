@@ -8,7 +8,7 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
  * these need a DOM and Svelte's *client* build. Two separate configs keep the fast suite fast and
  * avoid forcing every consumer of the default config to resolve browser conditions.
  *
- *   pnpm test:views
+ *   npm run test:views
  */
 export default defineConfig({
   plugins: [svelte()],

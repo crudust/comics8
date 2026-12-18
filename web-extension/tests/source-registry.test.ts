@@ -50,7 +50,7 @@ describe("built-in sources", () => {
   });
 
   // The Pepper & Carrot bundle stays in the repo as the reference plugin fixture for
-  // `tests/plugin-host.test.ts`; `pnpm sync:builtin:check` guards it against drift.
+  // `tests/plugin-host.test.ts`; `npm run sync:builtin:check` guards it against drift.
 });
 
 describe("SourceRegistry", () => {
