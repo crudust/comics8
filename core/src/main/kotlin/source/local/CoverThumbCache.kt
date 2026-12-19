@@ -2,6 +2,8 @@ package com.comics8.core.source.local
 
 import com.comics8.core.image.ImageCacheConfig
 import com.comics8.core.source.FileRevision
+import com.comics8.core.util.AtomicFiles
+import com.comics8.core.util.toHexLower
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
@@ -64,7 +66,6 @@ class CoverThumbCache(
         forceRetry: Boolean,
         decodeFull: () -> ByteArray,
     ): File {
-        val part = File(dir, "${dest.name}.part")
         if (!forceRetry && dest.isFile && dest.length() > 0L) {
             dest.setLastModified(System.currentTimeMillis())
             return dest
@@ -82,18 +83,13 @@ class CoverThumbCache(
         try {
             val encoded = encoder.webp(decodeFull(), size, quality)
             require(encoded.isNotEmpty()) { "webp encode failed" }
-            part.writeBytes(encoded)
-            if (!part.renameTo(dest)) {
-                part.copyTo(dest, overwrite = true)
-                part.delete()
-            }
+            AtomicFiles.writeAtomic(dest, encoded)
             failures.remove(dest.name)
             if (creationCounter.incrementAndGet() % evictionInterval == 0) {
                 synchronized(evictionLock) { evictIfNeeded(dest) }
             }
             return dest
         } catch (e: Exception) {
-            part.delete()
             if (!e.isCancellation()) {
                 failures[dest.name] = System.currentTimeMillis() + FAILURE_TTL_MS
             }
@@ -101,11 +97,12 @@ class CoverThumbCache(
         }
     }
 
-    fun trim() = synchronized(evictionLock) { evictIfNeeded(null) }
-
     private fun evictIfNeeded(keep: File?) {
         val allFiles = dir.listFiles()?.filter(File::isFile) ?: return
-        allFiles.filter { it.extension == "jpg" || it.extension == "part" }.forEach(File::delete)
+        val stalePartCutoff = System.currentTimeMillis() - STALE_PART_AGE_MS
+        allFiles.filter {
+            it.extension == "jpg" || (it.extension == "part" && it.lastModified() <= stalePartCutoff)
+        }.forEach(File::delete)
         val files = allFiles.filter { it.extension == "webp" }
         var total = files.sumOf(File::length)
         if (total <= maxSizeBytes) return
@@ -122,12 +119,12 @@ class CoverThumbCache(
             "${key.revision.entityTag.orEmpty()}|short|$requestedShortEdgePx"
         val md = sha256Digest.get()
         md.reset()
-        val digest = md.digest(raw.toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { b -> "%02x".format(b.toInt() and 0xFF) }
+        return md.digest(raw.toByteArray(Charsets.UTF_8)).toHexLower()
     }
 
     companion object {
         private const val FAILURE_TTL_MS = 30L * 1000L
+        internal const val STALE_PART_AGE_MS = 5L * 60L * 1000L
     }
 }
 

@@ -20,12 +20,19 @@ internal class HistoryDownloadsCoordinator(
     private val scope get() = controller.scope
 
     private var downloadCatalogJob: Job? = null
+    private var continueHistoryJob: Job? = null
+
+    fun cancelContinueHistoryJob() {
+        continueHistoryJob?.cancel()
+    }
 
     fun close() {
         downloadCatalogJob?.cancel()
+        continueHistoryJob?.cancel()
     }
 
     fun openHistory() {
+        continueHistoryJob?.cancel()
         controller.readerSession.cancelReaderJob()
         controller.browseSearch.cancelEpisodeJob()
         state.update {
@@ -128,7 +135,12 @@ internal class HistoryDownloadsCoordinator(
             )
         }
         controller.browseSearch.refreshSeriesFavorited(toon)
-        scope.launch {
+        continueHistoryJob?.cancel()
+        continueHistoryJob = scope.launch {
+            fun isStillWaitingForSeries(): Boolean {
+                val cur = state.value
+                return cur.screen == AppScreen.Series && cur.series?.workId() == toon.workId()
+            }
             try {
                 val readEp = repository.getReadEpisodeRecord(item.workId(), item.lastWrId)
                 val isCompleted = readEp == null || ReaderProgress.isCompleted(readEp.lastPage)
@@ -145,6 +157,7 @@ internal class HistoryDownloadsCoordinator(
                     actualPage = 1
                 }
 
+                if (!isStillWaitingForSeries()) return@launch
                 state.update {
                     it.copy(
                         rawEpisodes = epPage.items,
@@ -166,13 +179,16 @@ internal class HistoryDownloadsCoordinator(
                             lastReadPage = readEp.lastPage,
                         )
                     val resumePage = ReaderProgress.startPageOnOpen(readEp.lastPage)
-                    controller.readerSession.openEpisode(targetEp.copy(lastReadPage = resumePage))
+                    if (isStillWaitingForSeries()) {
+                        controller.readerSession.openEpisode(targetEp.copy(lastReadPage = resumePage))
+                    }
                 } else {
                     val nextEp = when {
                         lastIdx > 0 -> epPage.items[lastIdx - 1]
                         lastIdx == 0 && actualPage > 1 -> {
                             try {
                                 val prevEpPage = repository.loadEpisodes(toon, actualPage - 1)
+                                if (!isStillWaitingForSeries()) return@launch
                                 state.update {
                                     it.copy(
                                         rawEpisodes = prevEpPage.items,
@@ -182,6 +198,8 @@ internal class HistoryDownloadsCoordinator(
                                     )
                                 }
                                 prevEpPage.items.lastOrNull() ?: epPage.items[0]
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (_: Exception) {
                                 epPage.items[0]
                             }
@@ -196,6 +214,7 @@ internal class HistoryDownloadsCoordinator(
                         }
                     }
 
+                    if (!isStillWaitingForSeries()) return@launch
                     if (nextEp != null) {
                         controller.readerSession.openEpisode(nextEp.copy(lastReadPage = 0))
                     } else {
@@ -210,7 +229,10 @@ internal class HistoryDownloadsCoordinator(
                         controller.readerSession.openEpisode(fallback)
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
+                if (!isStillWaitingForSeries()) return@launch
                 state.update { it.copy(episodeLoading = false) }
                 val fallback = EpisodeItem(
                     wrId = item.lastWrId,
@@ -306,6 +328,7 @@ internal class HistoryDownloadsCoordinator(
 
     fun openDownloads() {
         if (!state.value.writesDownloads) return
+        continueHistoryJob?.cancel()
         controller.readerSession.cancelReaderJob()
         controller.browseSearch.cancelEpisodeJob()
         state.update {

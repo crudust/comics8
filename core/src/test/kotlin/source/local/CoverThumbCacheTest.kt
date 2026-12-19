@@ -114,6 +114,27 @@ class CoverThumbCacheTest {
     }
 
     @Test
+    fun evictionPreservesActivePartFilesAndDeletesStalePartFiles() {
+        val dir = createTempDirectory("thumbs-part-race").toFile()
+        dir.deleteOnExit()
+        val activePart = File(dir, "in-flight.webp.part").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val stalePart = File(dir, "abandoned.webp.part").apply {
+            writeBytes(byteArrayOf(4, 5, 6))
+            setLastModified(System.currentTimeMillis() - CoverThumbCache.STALE_PART_AGE_MS - 60_000L)
+        }
+        val cache = CoverThumbCache(
+            dir = dir,
+            encoder = ThumbEncoder { bytes, _, _ -> bytes },
+            evictionInterval = 1,
+        )
+
+        cache.getOrCreate(ThumbKey("/fresh", FileRevision(1L, 1L))) { ByteArray(4) { 7 } }
+
+        assertThat(activePart.exists()).isTrue()
+        assertThat(stalePart.exists()).isFalse()
+    }
+
+    @Test
     fun clearFailuresRemovesFailedMarkersAndAllowsRetry() {
         val dir = createTempDirectory("thumbs-clear-fail").toFile()
         dir.deleteOnExit()

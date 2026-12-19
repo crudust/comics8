@@ -2,7 +2,7 @@ import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
 
 val desktopOnly =
     providers.gradleProperty("comics8.desktopOnly").orNull == "true" ||
-        System.getenv("COMICS8_DESKTOP_ONLY") == "1" ||
+        providers.environmentVariable("COMICS8_DESKTOP_ONLY").orNull == "1" ||
         !rootProject.file("app").isDirectory
 
 plugins {

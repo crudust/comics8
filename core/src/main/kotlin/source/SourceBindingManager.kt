@@ -1,5 +1,6 @@
 package com.comics8.core.source
 
+import com.comics8.core.util.AtomicFiles
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -11,6 +12,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class SourceBindingManager(private val storageFile: File? = null) {
     private val bindings = ConcurrentHashMap<String, String>()
+    private val fileLock = Any()
 
     init {
         loadFromFile()
@@ -36,35 +38,33 @@ class SourceBindingManager(private val storageFile: File? = null) {
 
     private fun loadFromFile() {
         val file = storageFile ?: return
-        if (!file.exists()) return
-        try {
-            val text = file.readText()
-            val json = JSONObject(text)
-            for (key in json.keys()) {
-                val value = json.optString(key)
-                if (value.isNotBlank()) {
-                    bindings[key] = value
+        synchronized(fileLock) {
+            if (!file.exists()) return
+            try {
+                val text = file.readText()
+                val json = JSONObject(text)
+                for (key in json.keys()) {
+                    val value = json.optString(key)
+                    if (value.isNotBlank()) {
+                        bindings[key] = value
+                    }
                 }
+            } catch (_: Exception) {
             }
-        } catch (_: Exception) {
         }
     }
 
     private fun saveToFile() {
         val file = storageFile ?: return
-        try {
-            val json = JSONObject()
-            for ((k, v) in bindings) {
-                json.put(k, v)
+        synchronized(fileLock) {
+            try {
+                val json = JSONObject()
+                for ((k, v) in bindings) {
+                    json.put(k, v)
+                }
+                AtomicFiles.writeAtomic(file, json.toString())
+            } catch (_: Exception) {
             }
-            file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, "${file.name}.tmp")
-            tmp.writeText(json.toString())
-            if (!tmp.renameTo(file)) {
-                file.delete()
-                tmp.renameTo(file)
-            }
-        } catch (_: Exception) {
         }
     }
 

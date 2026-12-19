@@ -1,6 +1,8 @@
 package com.comics8.core.source.local
 
 import com.comics8.core.source.FileRevision
+import com.comics8.core.util.AtomicFiles
+import com.comics8.core.util.toHexLower
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -55,12 +57,7 @@ class LibraryScanIndex(
             clear()
             return
         }
-        val part = File(file.parentFile, "${file.name}.part")
-        part.writeText(encoded, Charsets.UTF_8)
-        if (!part.renameTo(file)) {
-            part.copyTo(file, overwrite = true)
-            part.delete()
-        }
+        AtomicFiles.writeAtomic(file, encoded, Charsets.UTF_8)
     }
 
     @Synchronized
@@ -77,7 +74,7 @@ class LibraryScanIndex(
                 digest.update(line.toByteArray(Charsets.UTF_8))
                 digest.update(0)
             }
-            return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            return digest.digest().toHexLower()
         }
     }
 }
@@ -94,13 +91,7 @@ private fun IndexedLibraryWork.toJson(): JSONObject = JSONObject()
                     .put("path", episode.path)
                     .put("title", episode.title)
                     .put("zip", episode.zip)
-                    .put(
-                        "revision",
-                        JSONObject()
-                            .put("sizeBytes", episode.revision.sizeBytes)
-                            .put("modifiedAtEpochMs", episode.revision.modifiedAtEpochMs)
-                            .put("entityTag", episode.revision.entityTag),
-                    ),
+                    .put("revision", episode.revision.toJson()),
             )
         }
     })
@@ -115,13 +106,7 @@ private fun JSONObject.toIndexedWork(): IndexedLibraryWork {
                     path = episode.getString("path"),
                     title = episode.getString("title"),
                     zip = episode.getBoolean("zip"),
-                    revision = episode.getJSONObject("revision").let { revision ->
-                        FileRevision(
-                            revision.getLong("sizeBytes"),
-                            revision.getLong("modifiedAtEpochMs"),
-                            revision.optString("entityTag").ifBlank { null },
-                        )
-                    },
+                    revision = FileRevision.fromJson(episode.getJSONObject("revision")),
                 ),
             )
         }

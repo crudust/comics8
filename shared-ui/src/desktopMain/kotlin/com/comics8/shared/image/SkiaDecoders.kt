@@ -36,6 +36,8 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
 object SkiaThumbEncoder : ThumbEncoder {
+    private val avifThumbFallbackLock = Any()
+
     override fun webp(bytes: ByteArray, shortEdgePx: Int, quality: Int): ByteArray {
         val q = quality.coerceIn(1, 100)
         val src = decodeForThumb(bytes, shortEdgePx) ?: error("decode failed")
@@ -125,8 +127,10 @@ object SkiaThumbEncoder : ThumbEncoder {
         } catch (t: Throwable) {
             if (t.isOutOfMemoryFailure() || t is VirtualMachineError) throw t
             MacNativeAvifDecoder.decodeImageForThumb(bytes, shortEdgePx)
-                ?: AvifDecoder.decodeBuffer(bytes)?.let { decoded ->
-                    writeAvifToSkiaBitmap(decoded).use { Image.makeFromBitmap(it) }
+                ?: synchronized(avifThumbFallbackLock) {
+                    AvifDecoder.decodeBuffer(bytes)?.let { decoded ->
+                        writeAvifToSkiaBitmap(decoded).use { Image.makeFromBitmap(it) }
+                    }
                 }
         }
 
@@ -137,20 +141,6 @@ object SkiaThumbEncoder : ThumbEncoder {
 }
 
 private const val AVIF_STRIP_ROWS = 32
-
-fun decodeToSkiaImage(bytes: ByteArray, maxLongEdgePx: Int? = null): Image? =
-    try {
-        Image.makeFromEncoded(bytes)
-    } catch (t: Throwable) {
-        if (t.isOutOfMemoryFailure() || t is VirtualMachineError) throw t
-        decodeAvifToSkiaImage(bytes, maxLongEdgePx = maxLongEdgePx)
-    }
-
-fun decodeAvifToSkiaImage(bytes: ByteArray, maxLongEdgePx: Int? = null): Image? =
-    MacNativeAvifDecoder.decodeImage(bytes, maxLongEdgePx = maxLongEdgePx)
-        ?: AvifDecoder.decodeBuffer(bytes)?.let { decoded ->
-            writeAvifToSkiaBitmap(decoded).use { Image.makeFromBitmap(it) }
-        }
 
 /**
  * Streams AVIF ARGB pixels into a single native N32-premul Skia [Bitmap] in [AVIF_STRIP_ROWS]-row
@@ -220,8 +210,10 @@ private fun renderScaledSliceBitmap(
     targetWidth: Int,
     targetHeight: Int,
 ): Bitmap {
-    val bitmap = Bitmap().apply {
-        allocPixels(ImageInfo.makeN32Premul(targetWidth, targetHeight))
+    val bitmap = Bitmap()
+    if (!bitmap.allocPixels(ImageInfo.makeN32Premul(targetWidth, targetHeight))) {
+        bitmap.close()
+        error("Failed to allocate Skia slice bitmap (${targetWidth}x$targetHeight)")
     }
     try {
         Canvas(bitmap).use { canvas ->
@@ -251,13 +243,15 @@ private fun renderScaledSliceBitmap(
  * slice while deterministically calling `Image.close()` after a short idle TTL or on memory trim.
  */
 object SkiaTileSourceCache {
-    private const val MAX_ENTRIES = 1
+    private const val MAX_ENTRIES = 3
     private const val IDLE_TTL_MS = 4_000L
     private const val MAX_SHARED_RASTER_BYTES = 64L * 1024L * 1024L
+    private const val MAX_TOTAL_SHARED_RASTER_BYTES = 96L * 1024L * 1024L
 
     private class Entry(
         val key: String,
         val image: Image,
+        val estimatedBytes: Long,
         var refCount: Int = 1,
         var evicted: Boolean = false,
         var lastUsedAtNanos: Long = System.nanoTime(),
@@ -357,6 +351,7 @@ object SkiaTileSourceCache {
 
     private fun insertAndAcquire(key: String, image: Image): Entry {
         val toClose = ArrayList<Image>()
+        val newBytes = (image.width.toLong() * image.height.toLong() * 4L).coerceAtLeast(0L)
         val entry = synchronized(lock) {
             val now = System.nanoTime()
             collectExpiredLocked(now, toClose)
@@ -364,13 +359,21 @@ object SkiaTileSourceCache {
                 previous.evicted = true
                 if (previous.refCount == 0) toClose += previous.image
             }
-            while (entries.size >= MAX_ENTRIES) {
+            while (entries.size >= MAX_ENTRIES ||
+                (entries.isNotEmpty() && totalEstimatedBytesLocked() + newBytes > MAX_TOTAL_SHARED_RASTER_BYTES)
+            ) {
                 val oldestKey = entries.entries.first().key
                 val removed = entries.remove(oldestKey) ?: break
                 removed.evicted = true
                 if (removed.refCount == 0) toClose += removed.image
             }
-            val created = Entry(key = key, image = image, refCount = 1, lastUsedAtNanos = now)
+            val created = Entry(
+                key = key,
+                image = image,
+                estimatedBytes = newBytes,
+                refCount = 1,
+                lastUsedAtNanos = now,
+            )
             entries[key] = created
             scheduleExpiryLocked(IDLE_TTL_MS)
             created
@@ -378,6 +381,9 @@ object SkiaTileSourceCache {
         toClose.forEach { runCatching { it.close() } }
         return entry
     }
+
+    private fun totalEstimatedBytesLocked(): Long =
+        entries.values.sumOf { it.estimatedBytes }
 
     private fun release(entry: Entry) {
         val shouldClose = synchronized(lock) {
@@ -479,18 +485,8 @@ class SkiaAvifCoilDecoder(
     }
 
     class Factory : Decoder.Factory {
-        override fun create(result: SourceFetchResult, options: Options, imageLoader: ImageLoader): Decoder? {
-            if (result.mimeType.equals("image/avif", ignoreCase = true)) {
-                return SkiaAvifCoilDecoder(result.source, options)
-            }
-            val peek = result.source.source().peek()
-            val header = ByteArray(64)
-            val read = peek.read(header)
-            if (read >= 12 && AvifDecoder.isAvif(if (read == header.size) header else header.copyOf(read))) {
-                return SkiaAvifCoilDecoder(result.source, options)
-            }
-            return null
-        }
+        override fun create(result: SourceFetchResult, options: Options, imageLoader: ImageLoader): Decoder? =
+            if (result.isAvifSource()) SkiaAvifCoilDecoder(result.source, options) else null
     }
 }
 

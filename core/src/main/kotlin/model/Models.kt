@@ -45,10 +45,7 @@ data class ListingPage(
     val items: List<ToonItem>,
     val currentPage: Int,
     val lastPage: Int,
-) {
-    val hasNext: Boolean get() = currentPage < lastPage
-    val hasPrev: Boolean get() = currentPage > 1
-}
+)
 
 data class EpisodeItem(
     val wrId: String,

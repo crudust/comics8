@@ -11,6 +11,8 @@ class DesktopOpenFileEventsTest {
     @Before
     fun setUp() {
         DesktopOpenFileEvents.resetForTest()
+        DesktopOpenFileEvents.dispatchOnEdt = { it() }
+        DesktopOpenFileEvents.backgroundRunner = { it() }
     }
 
     @After
@@ -88,5 +90,21 @@ class DesktopOpenFileEventsTest {
         } finally {
             DesktopOpenFileEvents.onBringToFront = null
         }
+    }
+
+    @Test
+    fun resolvesSmbUriThroughBackgroundRunner() {
+        var ranOffEdt = false
+        DesktopOpenFileEvents.backgroundRunner = { task ->
+            ranOffEdt = true
+            task()
+        }
+        val opened = mutableListOf<File>()
+        DesktopOpenFileEvents.listen(opened::add).use {
+            DesktopOpenFileEvents.acceptUri(URI.create("smb://192.168.0.100/ssd/manga/test.zip"))
+        }
+
+        assertThat(ranOffEdt).isTrue()
+        assertThat(opened.map(File::getPath)).containsExactly("/Volumes/ssd/manga/test.zip")
     }
 }

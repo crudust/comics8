@@ -151,8 +151,10 @@ class DesktopLegacyDbUpgraderTest {
                 )
                 conn.execSQL("CREATE INDEX index_toon_catalog_toonId ON toon_catalog(toonId)")
 
-                // Rows with NULL non-PK columns that would fail strict Room schema without COALESCE.
+                // Rows with NULL non-PK columns that would fail strict Room schema without COALESCE,
+                // plus pre-v10 unscoped tombstones / notifiedKey rows.
                 conn.execSQL("INSERT INTO seen_toons VALUES ('eleven', 's1', NULL, NULL, NULL, NULL, NULL)")
+                conn.execSQL("INSERT INTO seen_toons VALUES ('eleven', 's2', 'Seen2', '10.26', 1, 2, 's2|ep9')")
                 conn.execSQL("INSERT INTO favorites VALUES ('hitomi', 'g:1', NULL, NULL, NULL, NULL, '10.26', NULL)")
                 conn.execSQL("INSERT INTO reader_settings VALUES ('eleven', 's1', NULL, NULL, NULL, NULL)")
                 conn.execSQL("INSERT INTO read_episodes VALUES ('eleven', 's1', 'ep1', NULL, NULL)")
@@ -164,6 +166,7 @@ class DesktopLegacyDbUpgraderTest {
                     """.trimIndent(),
                 )
                 conn.execSQL("INSERT INTO tombstones VALUES ('FAVORITE', 'eleven:old', NULL)")
+                conn.execSQL("INSERT INTO tombstones VALUES ('HISTORY', 'bare_id', 50)")
                 conn.execSQL("INSERT INTO tombstones VALUES (NULL, 'bad', 100)")
                 conn.execSQL(
                     """
@@ -186,9 +189,11 @@ class DesktopLegacyDbUpgraderTest {
                 assertThat(favs[0].title).isEmpty()
                 assertThat(favs[0].savedAt).isEqualTo(0L)
 
-                val seen = store.getSeenByWorkIds(listOf(WorkId("eleven", "s1")))
+                val seen = store.getSeenByWorkIds(listOf(WorkId("eleven", "s1"), WorkId("eleven", "s2")))
                 assertThat(seen["eleven:s1"]?.title).isEmpty()
                 assertThat(seen["eleven:s1"]?.firstSeenAt).isEqualTo(0L)
+                assertThat(seen["eleven:s1"]?.notifiedKey).isEmpty()
+                assertThat(seen["eleven:s2"]?.notifiedKey).isEqualTo("eleven:s2|ep9")
 
                 val setting = store.getReaderSetting(WorkId("eleven", "s1"))
                 assertThat(setting?.viewMode).isEqualTo("SCROLL")
@@ -203,8 +208,8 @@ class DesktopLegacyDbUpgraderTest {
                 assertThat(history?.hasNew).isFalse()
 
                 val tombs = store.getTombstonesSince(-1L)
-                assertThat(tombs).hasSize(1)
-                assertThat(tombs[0].entityId).isEqualTo("eleven:old")
+                assertThat(tombs).hasSize(2)
+                assertThat(tombs.map { it.entityId }).containsExactly("eleven:old", "eleven:bare_id")
 
                 val downloaded = store.getDownloadedEpisode(WorkId("eleven", "s1"), "ep1")
                 assertThat(downloaded?.localDirPath).isEmpty()
@@ -219,11 +224,11 @@ class DesktopLegacyDbUpgraderTest {
             assertThat(backupFile.isFile).isTrue()
             val backupModifiedAt = backupFile.lastModified()
 
-            // Verify room_master_table and PRAGMA user_version = 15.
+            // Verify room_master_table and PRAGMA user_version = 16.
             BundledSQLiteDriver().open(dbFile.absolutePath).use { conn ->
                 conn.prepare("PRAGMA user_version").use { stmt ->
                     assertThat(stmt.step()).isTrue()
-                    assertThat(stmt.getLong(0)).isEqualTo(15L)
+                    assertThat(stmt.getLong(0)).isEqualTo(16L)
                 }
                 conn.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='room_master_table'").use { stmt ->
                     assertThat(stmt.step()).isTrue()

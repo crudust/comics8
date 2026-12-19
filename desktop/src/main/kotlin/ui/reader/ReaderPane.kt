@@ -5,10 +5,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
@@ -16,7 +14,6 @@ import androidx.compose.ui.unit.dp
 import com.comics8.core.model.ReadDirection
 import com.comics8.desktop.ui.DesktopUiState
 import com.comics8.desktop.ui.DesktopViewModel
-import com.comics8.desktop.ui.components.ZoomableBox
 import com.comics8.desktop.ui.components.desktopDiscreteScrollPaging
 import com.comics8.shared.ui.reader.ReaderPlatformConfig
 import com.comics8.shared.ui.reader.SharedReaderPane
@@ -34,6 +31,11 @@ private val DesktopReaderConfig = ReaderPlatformConfig(
     applyNavigationBarsPadding = false,
 )
 
+private class DesktopNavActionsHolder {
+    var onAdvance: (() -> Unit)? = null
+    var onRetreat: (() -> Unit)? = null
+}
+
 @Composable
 fun ReaderPane(
     state: DesktopUiState,
@@ -42,12 +44,9 @@ fun ReaderPane(
 ) {
     val focusManager = LocalFocusManager.current
     val keyDispatcher = LocalReaderKeyDispatcher.current
-    var onAdvanceAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-    var onRetreatAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val navActions = remember { DesktopNavActionsHolder() }
     val currentIsR2L by rememberUpdatedState(state.readDirection == ReadDirection.RIGHT_TO_LEFT)
     val currentHasReaderContent by rememberUpdatedState(state.readerImages.isNotEmpty())
-    val currentOnAdvance by rememberUpdatedState(onAdvanceAction)
-    val currentOnRetreat by rememberUpdatedState(onRetreatAction)
 
     // Clear focus left on clicked overlay chips/buttons or retry controls so Spacebar never re-triggers them.
     LaunchedEffect(
@@ -76,11 +75,11 @@ fun ReaderPane(
                     true
                 }
                 ReaderKeyCommand.ADVANCE -> {
-                    if (currentHasReaderContent) currentOnAdvance?.invoke()
+                    if (currentHasReaderContent) navActions.onAdvance?.invoke()
                     true
                 }
                 ReaderKeyCommand.RETREAT -> {
-                    if (currentHasReaderContent) currentOnRetreat?.invoke()
+                    if (currentHasReaderContent) navActions.onRetreat?.invoke()
                     true
                 }
                 null -> false
@@ -101,17 +100,6 @@ fun ReaderPane(
         state = state,
         controller = viewModel.controller,
         config = DesktopReaderConfig,
-        zoomContainer = { resetKey, isActivePage, onTap, onScaleChanged, content ->
-            ZoomableBox(
-                modifier = Modifier.fillMaxSize(),
-                resetKey = resetKey,
-                trackpadPinchEnabled = isActivePage,
-                onTap = onTap,
-                onScaleChanged = onScaleChanged,
-            ) { scale ->
-                content(scale)
-            }
-        },
         pagedModifier = { _, pagerIsR2L, isCurrentPageZoomed, onAdvance, onRetreat ->
             Modifier.desktopDiscreteScrollPaging(
                 enabled = !isCurrentPageZoomed,
@@ -122,8 +110,8 @@ fun ReaderPane(
             )
         },
         onRegisterNavActions = { adv, ret ->
-            onAdvanceAction = adv
-            onRetreatAction = ret
+            navActions.onAdvance = adv
+            navActions.onRetreat = ret
         },
         modifier = modifier.fillMaxSize(),
     )

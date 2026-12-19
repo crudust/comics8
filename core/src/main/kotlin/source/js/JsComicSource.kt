@@ -44,6 +44,9 @@ class JsComicSource private constructor(
     @Volatile private var backgroundHandleCache: JsSourceHandle? = null
     @Volatile private var lastConfig: SourceConfig? = null
 
+    internal val isHookLaneInitialized: Boolean
+        get() = hookHandleCache != null
+
     private fun createLaneHandle(): JsSourceHandle =
         engine.load(script, fileName).also { created ->
             lastConfig?.let { engine.applyConfig(created, it) }
@@ -99,21 +102,24 @@ class JsComicSource private constructor(
     private val useProxyCache = BoundedLruCache<String, Boolean>(URL_CACHE_MAX)
 
     override fun imageFallbacks(url: String): List<String> {
-        if (url.isBlank()) return emptyList()
+        if (url.isBlank() || !handle.hasFunction("imageFallbacks")) return emptyList()
         return imageFallbacksCache.getOrPut(url) {
             engine.callStringList(hookHandle(), "imageFallbacks", it)
         }
     }
 
     override fun imageReferer(url: String): String {
-        if (url.isBlank()) return defaultPolicy.referer ?: origin
+        val fallback = defaultPolicy.referer ?: origin
+        if (url.isBlank() || !handle.hasFunction("imageReferer")) return fallback
         return imageRefererCache.getOrPut(url) {
-            engine.callString(hookHandle(), "imageReferer", it) ?: (defaultPolicy.referer ?: origin)
+            engine.callString(hookHandle(), "imageReferer", it) ?: fallback
         }
     }
 
-    override fun coverUrl(toonId: String): String? =
-        engine.callString(hookHandle(), "coverUrl", toonId)
+    override fun coverUrl(toonId: String): String? {
+        if (!handle.hasFunction("coverUrl")) return null
+        return engine.callString(hookHandle(), "coverUrl", toonId)
+    }
 
     override fun ownsHost(host: String): Boolean {
         val key = host.lowercase().trim().trim('.')
@@ -126,13 +132,14 @@ class JsComicSource private constructor(
                 return true
             }
         }
+        if (!handle.hasFunction("ownsHost")) return false
         return ownsHostCache.getOrPut(key) {
             engine.callBoolean(hookHandle(), "ownsHost", it, default = false)
         }
     }
 
     override fun useProxy(url: String): Boolean {
-        if (url.isBlank()) return true
+        if (url.isBlank() || !handle.hasFunction("useProxy")) return true
         return useProxyCache.getOrPut(url) {
             engine.callBoolean(hookHandle(), "useProxy", it, default = true)
         }
@@ -142,17 +149,24 @@ class JsComicSource private constructor(
         item: ToonItem,
         choice: ArtistRef,
         entryEpisodeId: String?,
-    ): ToonItem? = engine.callResolveParent(hookHandle(), item, choice, entryEpisodeId)
+    ): ToonItem? {
+        val target = if (handle.hasFunction("resolveParent")) hookHandle() else handle
+        return engine.callResolveParent(target, item, choice, entryEpisodeId)
+    }
 
-    override fun supportsChapterNotifications(item: ToonItem): Boolean =
-        engine.callSupportsChapterNotifications(
-            hookHandle(),
+    override fun supportsChapterNotifications(item: ToonItem): Boolean {
+        val target = if (handle.hasFunction("supportsChapterNotifications")) hookHandle() else handle
+        return engine.callSupportsChapterNotifications(
+            target,
             item,
             default = notificationMode != NotificationMode.NONE,
         )
+    }
 
-    override fun notificationCandidates(favorites: List<ToonItem>): List<ToonItem> =
-        engine.callNotificationCandidates(hookHandle(), favorites)
+    override fun notificationCandidates(favorites: List<ToonItem>): List<ToonItem> {
+        val target = if (handle.hasFunction("notificationCandidates")) hookHandle() else handle
+        return engine.callNotificationCandidates(target, favorites)
+    }
 
     override fun applyConfig(config: SourceConfig) {
         synchronized(laneLock) {

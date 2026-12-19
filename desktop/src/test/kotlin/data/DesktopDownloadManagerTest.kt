@@ -1,5 +1,6 @@
 package com.comics8.desktop.data
 
+import com.comics8.core.data.SharedDownloadManager
 import com.comics8.core.model.EpisodeItem
 import com.comics8.core.model.ToonItem
 import com.comics8.core.network.ToonClient
@@ -47,9 +48,9 @@ class DesktopDownloadManagerTest {
                 ),
             )
 
-            val manager = DesktopDownloadManager(
-                db,
-                ToonClient(isProxyEnabled = false, sources = emptyLocator()),
+            val manager = SharedDownloadManager(
+                store = RoomComicLocalStore(db),
+                client = ToonClient(isProxyEnabled = false, sources = emptyLocator()),
                 baseDir = downloads,
                 sources = SourceRegistry.forTests(),
             )
@@ -100,9 +101,9 @@ class DesktopDownloadManagerTest {
 
     private fun enqueueLocal(downloads: File, dbFile: File, registry: SourceRegistry) {
         val db = openDesktopDatabase(dbFile)
-        val manager = DesktopDownloadManager(
-            db,
-            ToonClient(isProxyEnabled = false, sources = SourceLocator { registry }),
+        val manager = SharedDownloadManager(
+            store = RoomComicLocalStore(db),
+            client = ToonClient(isProxyEnabled = false, sources = SourceLocator { registry }),
             isSourceEnabled = { true },
             baseDir = downloads,
             sources = registry,

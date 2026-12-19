@@ -14,7 +14,7 @@ import java.io.File
 
 class DesktopDatabaseMigrationTest {
     @Test
-    fun databaseInitializesWithRoomV15Schema() = runBlocking {
+    fun databaseInitializesWithRoomV16Schema() = runBlocking {
         val file = File.createTempFile("comics8-init", ".db")
         try {
             val db = openDesktopDatabase(file)
@@ -27,7 +27,7 @@ class DesktopDatabaseMigrationTest {
             BundledSQLiteDriver().open(file.absolutePath).use { conn ->
                 conn.prepare("PRAGMA user_version").use { stmt ->
                     assertThat(stmt.step()).isTrue()
-                    assertThat(stmt.getLong(0)).isEqualTo(15L)
+                    assertThat(stmt.getLong(0)).isEqualTo(16L)
                 }
             }
         } finally {

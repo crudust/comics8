@@ -7,7 +7,6 @@ data class SyncState(
     val syncKey: String = "",
     val serverUrl: String = "",
     val autoSyncEnabled: Boolean = true,
-    val useServerProxy: Boolean = false,
     val isPro: Boolean = false,
     val syncMessage: String? = null,
 )
@@ -34,12 +33,6 @@ data class BackupResult(
     val historyCount: Int = 0,
     val episodeCount: Int = 0,
     val settingCount: Int = 0,
-)
-
-data class SyncTombstone(
-    val entityType: String, // "FAVORITE", "HISTORY", "EPISODE", "SETTING"
-    val entityId: String,
-    val deletedAt: Long,
 )
 
 data class PairRequestResult(

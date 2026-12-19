@@ -1,5 +1,6 @@
 package com.comics8.core.network
 
+import com.comics8.core.source.SourceLocator
 import com.comics8.core.source.SourceRegistry
 import okhttp3.Call
 import okhttp3.Interceptor
@@ -20,11 +21,22 @@ import javax.net.ssl.SSLException
  * 4. Manual retry mode (`X-Comics8-Retry-Mode: manual`) expanding fallback triggers and attempt cap
  */
 class ComicImageInterceptor(
-    private val registry: SourceRegistry,
+    private val sources: SourceLocator,
     private val maxFallbacks: Int = MAX_FALLBACKS_DEFAULT,
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val sleep: (Long) -> Unit = DEFAULT_SLEEP,
 ) : Interceptor {
+    constructor(
+        registry: SourceRegistry,
+        maxFallbacks: Int = MAX_FALLBACKS_DEFAULT,
+        clock: () -> Long = { System.currentTimeMillis() },
+        sleep: (Long) -> Unit = DEFAULT_SLEEP,
+    ) : this(
+        sources = SourceLocator { registry },
+        maxFallbacks = maxFallbacks,
+        clock = clock,
+        sleep = sleep,
+    )
     companion object {
         const val MAX_FALLBACKS_DEFAULT = 3
         const val MAX_MANUAL_FALLBACKS = 12
@@ -98,6 +110,7 @@ class ComicImageInterceptor(
             return chain.proceed(originalRequest)
         }
 
+        val registry = sources.registry()
         val isManualRetry = originalRequest.header(HEADER_RETRY_MODE).equals(RETRY_MODE_MANUAL, ignoreCase = true)
         val referer = originalRequest.header("Referer") ?: ImageReferer.forUrl(originalUrl, registry)
         val userAgent = originalRequest.header("User-Agent") ?: ToonClient.USER_AGENT
@@ -124,7 +137,7 @@ class ComicImageInterceptor(
             val preferredUrl = fallbacks.firstOrNull { SourceRegistry.hostOf(it) == pref.targetHost }
             if (preferredUrl != null) {
                 triedPreferredUrl = preferredUrl
-                val prefReq = buildFallbackRequest(requestWithHeaders, preferredUrl)
+                val prefReq = buildFallbackRequest(requestWithHeaders, preferredUrl, registry)
                 var prefError: Exception? = null
                 var prefResp = try {
                     chain.proceed(prefReq)
@@ -249,6 +262,7 @@ class ComicImageInterceptor(
                 triedPreferredUrl = triedPreferredUrl,
                 initialStatus = initialStatus,
                 isManualRetry = isManualRetry,
+                registry = registry,
                 precomputedFallbacks = cachedFallbacks,
             )
             for (fallbackUrl in candidates) {
@@ -260,7 +274,7 @@ class ComicImageInterceptor(
                 response?.close()
                 response = null
 
-                val fallbackReq = buildFallbackRequest(requestWithHeaders, fallbackUrl)
+                val fallbackReq = buildFallbackRequest(requestWithHeaders, fallbackUrl, registry)
                 var retryError: Exception? = null
                 val retryResp = try {
                     chain.proceed(fallbackReq)
@@ -307,7 +321,7 @@ class ComicImageInterceptor(
         throw firstError ?: IOException("failed to load image: $originalUrl")
     }
 
-    private fun buildFallbackRequest(baseRequest: Request, targetUrl: String): Request {
+    private fun buildFallbackRequest(baseRequest: Request, targetUrl: String, registry: SourceRegistry): Request {
         val fallbackReferer = ImageReferer.forUrl(targetUrl, registry)
         return baseRequest.newBuilder()
             .url(targetUrl)
@@ -325,6 +339,7 @@ class ComicImageInterceptor(
         triedPreferredUrl: String?,
         initialStatus: Int?,
         isManualRetry: Boolean,
+        registry: SourceRegistry,
         precomputedFallbacks: List<String>? = null,
     ): List<String> {
         val now = clock()
@@ -393,12 +408,20 @@ class ComicImageInterceptor(
             return
         }
         val key = origHost to fbHost
-        val nextCount = (softRecoveryCounts[key] ?: 0) + 1
-        if (nextCount >= SOFT_FAILURE_PROMOTE_THRESHOLD) {
+        var promoted = false
+        softRecoveryCounts.compute(key) { _, prev ->
+            val next = (prev ?: 0) + 1
+            if (next >= SOFT_FAILURE_PROMOTE_THRESHOLD) {
+                promoted = true
+                null
+            } else {
+                next
+            }
+        }
+        if (promoted) {
             promotePreferredHost(origHost, fbHost)
-            softRecoveryCounts.remove(key)
-        } else {
-            putBounded(softRecoveryCounts, key, nextCount)
+        } else if (softRecoveryCounts.size > MAX_HOST_STATE_ENTRIES) {
+            trimExcess(softRecoveryCounts)
         }
     }
 
@@ -455,16 +478,24 @@ class ComicImageInterceptor(
                 map.entries.removeIf { isExpired(it.value) }
             }
             if (map.size >= MAX_HOST_STATE_ENTRIES) {
-                val excess = map.size - MAX_HOST_STATE_ENTRIES + 1
-                val iter = map.keys.iterator()
-                var removed = 0
-                while (iter.hasNext() && removed < excess) {
-                    iter.next()
-                    iter.remove()
-                    removed++
-                }
+                trimExcess(map, targetSize = MAX_HOST_STATE_ENTRIES - 1)
             }
         }
         map[key] = value
+    }
+
+    private fun <K : Any, V : Any> trimExcess(
+        map: ConcurrentHashMap<K, V>,
+        targetSize: Int = MAX_HOST_STATE_ENTRIES,
+    ) {
+        val excess = map.size - targetSize
+        if (excess <= 0) return
+        val iter = map.keys.iterator()
+        var removed = 0
+        while (iter.hasNext() && removed < excess) {
+            iter.next()
+            iter.remove()
+            removed++
+        }
     }
 }

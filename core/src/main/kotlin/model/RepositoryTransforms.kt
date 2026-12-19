@@ -3,6 +3,7 @@ package com.comics8.core.model
 import com.comics8.core.source.ComicSource
 import com.comics8.core.source.WorkId
 import com.comics8.core.source.resolveSourceType
+import kotlinx.coroutines.CancellationException
 
 /** Pure transformations shared by the Android and desktop repositories. */
 object RepositoryTransforms {
@@ -107,6 +108,8 @@ object RepositoryTransforms {
         for (page in 2..lastPage) {
             val loaded = try {
                 loadPage(page)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 return null
             }

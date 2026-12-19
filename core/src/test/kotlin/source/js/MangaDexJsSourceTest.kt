@@ -284,6 +284,60 @@ class MangaDexJsSourceTest {
         }
     }
 
+    @Test
+    fun resolveImagesUsesDataSaverPathWhenDataEmptyAndParsesUpdatedAtWhenLatestChapterIsUuid() {
+        runBlocking {
+            val listingJson = """
+                {
+                  "result": "ok",
+                  "data": [
+                    {
+                      "id": "manga-uuid-1",
+                      "attributes": {
+                        "title": { "en": "UUID Test" },
+                        "status": "ongoing",
+                        "tags": [],
+                        "latestUploadedChapter": "c1f23a45-6789-4abc-def0-1234567890ab",
+                        "updatedAt": "2026-09-15T08:30:00+00:00"
+                      },
+                      "relationships": []
+                    }
+                  ],
+                  "total": 1
+                }
+            """.trimIndent()
+            val source = loadMangaDex()
+            val page = source.loadListing("LATEST", 1, RecordingHttp(listingJson))
+            assertThat(page.items.single().updatedAt).isEqualTo("2026.09.15")
+
+            val atHomeJson = """
+                {
+                  "result": "ok",
+                  "baseUrl": "https://cmdxd98sb0x3yprd.mangadex.network",
+                  "chapter": {
+                    "hash": "97413b76180ae623de363dbbf31e2e1f",
+                    "data": [],
+                    "dataSaver": ["1-saver.jpg"]
+                  }
+                }
+            """.trimIndent()
+            val ep = EpisodeItem(
+                wrId = "ch-uuid-1",
+                title = "Ch. 1",
+                date = "2026-09-15",
+                thumbUrl = null,
+                href = "https://mangadex.org/chapter/ch-uuid-1",
+            )
+            val images = source.resolveImages(ep, page.items.single(), RecordingHttp(atHomeJson))
+            assertThat(images).containsExactly(
+                "https://cmdxd98sb0x3yprd.mangadex.network/data-saver/97413b76180ae623de363dbbf31e2e1f/1-saver.jpg",
+            )
+            assertThat(source.imageFallbacks(images.single())).containsExactly(
+                "https://uploads.mangadex.org/data-saver/97413b76180ae623de363dbbf31e2e1f/1-saver.jpg",
+            )
+        }
+    }
+
     private fun loadMangaDex(): JsComicSource =
         JsComicSource.fromScript(readExample("mangadex.js"), "mangadex.js")
 

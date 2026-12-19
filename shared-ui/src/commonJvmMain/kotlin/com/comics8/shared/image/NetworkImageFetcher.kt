@@ -123,7 +123,9 @@ class NetworkImageFetcher(
 
         fun getReaderCacheFile(dir: File, url: String, estimatedBytes: AtomicLong): File {
             dir.mkdirs()
-            estimatedBytes.compareAndSet(-1L, directorySize(dir))
+            if (estimatedBytes.get() < 0L) {
+                estimatedBytes.compareAndSet(-1L, directorySize(dir))
+            }
             val hash = url.encodeUtf8().sha256().hex()
             return File(dir, "$hash.bin")
         }

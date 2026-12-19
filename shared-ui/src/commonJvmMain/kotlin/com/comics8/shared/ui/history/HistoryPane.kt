@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -23,6 +24,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -49,6 +54,7 @@ fun HistoryPane(
     state: AppUiState,
     controller: SharedAppController,
     modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
     onImportJs: (() -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
@@ -72,9 +78,13 @@ fun HistoryPane(
             )
         }
         else -> {
-            val listState = rememberLazyListState()
+            val distinctHistory = remember(state.historyItems) {
+                state.historyItems.distinctBy { it.workId().storageKey() }
+            }
+            var lastSeenTrigger by remember { mutableIntStateOf(state.scrollToTopTrigger) }
             LaunchedEffect(state.scrollToTopTrigger) {
-                if (state.scrollToTopTrigger > 0) {
+                if (state.scrollToTopTrigger > lastSeenTrigger) {
+                    lastSeenTrigger = state.scrollToTopTrigger
                     listState.scrollToItem(0)
                 }
             }
@@ -84,7 +94,7 @@ fun HistoryPane(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = modifier.fillMaxSize(),
             ) {
-                items(state.historyItems.distinctBy { it.workId().storageKey() }, key = { it.workId().storageKey() }) { item ->
+                items(distinctHistory, key = { it.workId().storageKey() }) { item ->
                     HistoryItemCard(
                         item = item,
                         progressText = state.progressLabel(item),

@@ -49,11 +49,11 @@ abstract class CompileMacosAvifNativeTask : DefaultTask() {
     }
 }
 
-val isMacOsHost = System.getProperty("os.name").orEmpty().lowercase().contains("mac")
-val hostMacArch = when (System.getProperty("os.arch").orEmpty().lowercase()) {
+val isMacOsHost = providers.systemProperty("os.name").orNull.orEmpty().lowercase().contains("mac")
+val hostMacArch = when (providers.systemProperty("os.arch").orNull.orEmpty().lowercase()) {
     "aarch64", "arm64" -> "arm64"
     "x86_64", "amd64" -> "x64"
-    else -> System.getProperty("os.arch").orEmpty().lowercase()
+    else -> providers.systemProperty("os.arch").orNull.orEmpty().lowercase()
 }
 
 val compileMacosAvifNative = if (isMacOsHost) {
@@ -69,7 +69,7 @@ val compileMacosAvifNative = if (isMacOsHost) {
 
 val desktopOnly =
     providers.gradleProperty("comics8.desktopOnly").orNull == "true" ||
-        System.getenv("COMICS8_DESKTOP_ONLY") == "1" ||
+        providers.environmentVariable("COMICS8_DESKTOP_ONLY").orNull == "1" ||
         !rootProject.file("app").isDirectory
 
 plugins {
@@ -123,9 +123,6 @@ kotlin {
         if (!desktopOnly) {
             named("androidMain") {
                 dependsOn(commonJvmMain)
-                dependencies {
-                    implementation(libs.activity.compose)
-                }
             }
         }
 

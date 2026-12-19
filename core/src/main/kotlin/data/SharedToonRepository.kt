@@ -24,7 +24,6 @@ import com.comics8.core.source.SearchQuery
 import com.comics8.core.source.SearchSuggestion
 import com.comics8.core.source.SourceAccess
 import com.comics8.core.source.SourceBindingManager
-import com.comics8.core.source.SourceConfig
 import com.comics8.core.source.SourceRegistry
 import com.comics8.core.source.SourceSettings
 import com.comics8.core.source.WorkId
@@ -59,6 +58,12 @@ import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
+data class EpisodeCountUpdate(
+    val workId: WorkId,
+    val total: EpisodeListingTotal,
+    val progressText: String,
+)
+
 open class SharedToonRepository(
     val client: ToonClient,
     protected val store: ComicLocalStore,
@@ -88,10 +93,6 @@ open class SharedToonRepository(
 
     fun activeSource(stored: String?): ComicSource? =
         sources.resolveActive(stored, installedIds())
-
-    fun applySourceConfig(config: SourceConfig) {
-        sources.applyConfig(config)
-    }
 
     fun applyPreferences(languageFor: (String) -> String?) {
         sources.applyPreferences(languageFor)
@@ -249,6 +250,7 @@ open class SharedToonRepository(
     fun syncEpisodeCounts(
         items: List<ToonItem>,
         onThumbnailResolved: ((workId: WorkId, thumbUrl: String) -> Unit)? = null,
+        onBatchUpdated: ((List<EpisodeCountUpdate>) -> Unit)? = null,
         onUpdated: ((workId: WorkId, total: EpisodeListingTotal, progressText: String) -> Unit)? = null,
     ): Job? {
         if (items.isEmpty()) return null
@@ -257,32 +259,41 @@ open class SharedToonRepository(
             val historyMap = ConcurrentHashMap<String, ReadHistoryRecord>().apply {
                 try {
                     store.getHistoryByWorkIds(workIds).forEach { put(it.workId().storageKey(), it) }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                 }
             }
             val catalogTotals = ConcurrentHashMap<String, EpisodeListingTotal>().apply {
                 try {
                     putAll(store.getCatalogTotalsByWorkIds(workIds))
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                 }
             }
             val readCountsMap = try {
                 countReadEpisodesNow(workIds)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 emptyMap()
             }
 
             val sync = syncManager
-            val sampleItem = items.firstOrNull()
-            if (sampleItem != null && sync != null) {
-                resolveSourceBindingIfNeeded(sync, sampleItem, items)
+            if (sync != null) {
+                items.groupBy { it.sourceId }.forEach { (_, sourceItems) ->
+                    sourceItems.firstOrNull()?.let { sample ->
+                        resolveSourceBindingIfNeeded(sync, sample, sourceItems)
+                    }
+                }
                 fetchRemoteCatalogTotals(
                     sync = sync,
-                    sampleSourceId = sampleItem.sourceId,
                     workIds = workIds,
                     catalogTotals = catalogTotals,
                     historyMap = historyMap,
                     readCountsMap = readCountsMap,
+                    onBatchUpdated = onBatchUpdated,
                     onUpdated = onUpdated,
                 )
             }
@@ -293,6 +304,7 @@ open class SharedToonRepository(
                 historyMap = historyMap,
                 readCountsMap = readCountsMap,
                 onThumbnailResolved = onThumbnailResolved,
+                onBatchUpdated = onBatchUpdated,
                 onUpdated = onUpdated,
             )
 
@@ -336,6 +348,8 @@ open class SharedToonRepository(
             if (res != null) {
                 bindingManager.bind(sampleItem.sourceId, res.canonicalSourceId)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
         } finally {
             activeResolvingSources.remove(sampleItem.sourceId)
@@ -344,36 +358,49 @@ open class SharedToonRepository(
 
     private suspend fun fetchRemoteCatalogTotals(
         sync: BaseSyncManager,
-        sampleSourceId: String,
         workIds: List<WorkId>,
         catalogTotals: ConcurrentHashMap<String, EpisodeListingTotal>,
         historyMap: ConcurrentHashMap<String, ReadHistoryRecord>,
         readCountsMap: Map<String, Int>,
+        onBatchUpdated: ((List<EpisodeCountUpdate>) -> Unit)?,
         onUpdated: ((workId: WorkId, total: EpisodeListingTotal, progressText: String) -> Unit)?,
     ) {
         val missingFromLocal = workIds.filter { (catalogTotals[it.storageKey()]?.count ?: 0) == 0 }
         if (missingFromLocal.isEmpty()) return
         try {
-            val canonicalQueries = missingFromLocal.map {
-                val cSid = bindingManager.getCanonicalSourceId(it.sourceId)
-                if (cSid != it.sourceId) WorkId(cSid, it.toonId) else it
+            val localByCanonical = LinkedHashMap<Pair<String, String>, MutableList<WorkId>>(missingFromLocal.size)
+            val canonicalQueries = ArrayList<WorkId>(missingFromLocal.size)
+            for (localWorkId in missingFromLocal) {
+                val cSid = bindingManager.getCanonicalSourceId(localWorkId.sourceId)
+                val canonicalKey = cSid to localWorkId.toonId
+                val bucket = localByCanonical.getOrPut(canonicalKey) { mutableListOf() }
+                if (bucket.isEmpty()) {
+                    canonicalQueries.add(if (cSid != localWorkId.sourceId) WorkId(cSid, localWorkId.toonId) else localWorkId)
+                }
+                if (localWorkId !in bucket) {
+                    bucket.add(localWorkId)
+                }
             }
             val remoteEntries = sync.fetchCatalogBatch(canonicalQueries)
             if (remoteEntries.isEmpty()) return
 
-            val catalogRecords = remoteEntries.mapNotNull { wire ->
-                wire.total()?.let { counted ->
-                    val localSid = sampleSourceId.ifBlank { bindingManager.getLocalSourceId(wire.sourceId) }
-                    ToonCatalogRecord.of(
-                        WorkId(localSid, wire.toonId),
-                        counted,
-                        wire.updatedAt,
-                    )
+            val catalogRecords = mutableListOf<ToonCatalogRecord>()
+            for (wire in remoteEntries) {
+                val counted = wire.total() ?: continue
+                val targets = localByCanonical[wire.sourceId to wire.toonId]
+                    ?: listOf(WorkId(bindingManager.getLocalSourceId(wire.sourceId), wire.toonId))
+                for (targetWorkId in targets) {
+                    catalogRecords.add(ToonCatalogRecord.of(targetWorkId, counted, wire.updatedAt))
                 }
             }
+            if (catalogRecords.isEmpty()) return
+
             store.upsertCatalogEntries(catalogRecords)
+            val historiesToSave = mutableListOf<ReadHistoryRecord>()
+            val batchUpdates = mutableListOf<EpisodeCountUpdate>()
             for (record in catalogRecords) {
-                val key = record.workId().storageKey()
+                val workId = record.workId()
+                val key = workId.storageKey()
                 val counted = record.total() ?: continue
                 val prev = catalogTotals[key]
                 catalogTotals[key] = counted
@@ -381,7 +408,7 @@ open class SharedToonRepository(
                 if (hist != null) {
                     val updatedHist = hist.withMergedTotal(counted)
                     if (updatedHist !== hist) {
-                        saveHistoryRecord(updatedHist)
+                        historiesToSave.add(updatedHist)
                         historyMap[key] = updatedHist
                     }
                 }
@@ -392,9 +419,20 @@ open class SharedToonRepository(
                         counted,
                         readCountsMap[key] ?: 0,
                     )
-                    onUpdated?.invoke(record.workId(), counted, progressText)
+                    batchUpdates.add(EpisodeCountUpdate(workId, counted, progressText))
                 }
             }
+            if (historiesToSave.isNotEmpty()) {
+                store.upsertHistoryAll(historiesToSave)
+            }
+            if (batchUpdates.isNotEmpty()) {
+                onBatchUpdated?.invoke(batchUpdates)
+                onUpdated?.let { cb ->
+                    batchUpdates.forEach { cb(it.workId, it.total, it.progressText) }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
         }
     }
@@ -405,6 +443,7 @@ open class SharedToonRepository(
         historyMap: ConcurrentHashMap<String, ReadHistoryRecord>,
         readCountsMap: Map<String, Int>,
         onThumbnailResolved: ((workId: WorkId, thumbUrl: String) -> Unit)?,
+        onBatchUpdated: ((List<EpisodeCountUpdate>) -> Unit)?,
         onUpdated: ((workId: WorkId, total: EpisodeListingTotal, progressText: String) -> Unit)?,
     ): List<SyncCatalogWire> {
         val targets = items.filter { item ->
@@ -461,7 +500,7 @@ open class SharedToonRepository(
                                     val existing = store.getHistory(target.workId())
                                     val updatedHist = existing?.withMergedTotal(counted)
                                     if (existing != null && updatedHist != null && updatedHist !== existing) {
-                                        saveHistoryRecord(updatedHist)
+                                        store.upsertHistory(updatedHist)
                                         historyMap[key] = updatedHist
                                     }
                                     val progressText = formatReadProgress(
@@ -471,6 +510,8 @@ open class SharedToonRepository(
                                         readCountsMap[key] ?: 0,
                                     )
                                     if (progressText.isNotBlank()) {
+                                        val update = EpisodeCountUpdate(target.workId(), counted, progressText)
+                                        onBatchUpdated?.invoke(listOf(update))
                                         onUpdated?.invoke(target.workId(), counted, progressText)
                                     }
                                 }
@@ -500,6 +541,8 @@ open class SharedToonRepository(
                 if (cSid != it.sourceId) it.copy(sourceId = cSid) else it
             }
             sync.reportCatalog(canonicalUpdates)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
         }
     }
@@ -605,14 +648,13 @@ open class SharedToonRepository(
         if (rows.isNotEmpty()) store.upsertSeenAll(rows)
     }
 
-    suspend fun checkLatestUpdates(): List<ToonItem> {
+    suspend fun checkLatestUpdates(): List<ToonItem> = withContext(Dispatchers.IO) {
         val favorites = store.getAllFavorites()
-        if (favorites.isEmpty()) return emptyList()
+        if (favorites.isEmpty()) return@withContext emptyList()
 
         val unseen = mutableListOf<ToonItem>()
         val updatedSeen = mutableListOf<SeenRecord>()
         val nowMs = now()
-        var historyChanged = false
 
         for ((sourceId, rows) in favorites.groupBy { it.sourceId.ifBlank { WorkId.DEFAULT_SOURCE } }) {
             val source = sources.getOrNull(sourceId) ?: continue
@@ -631,6 +673,8 @@ open class SharedToonRepository(
                     sourceEnabled = isSourceEnabled(sourceId),
                     notificationEnabled = notifEnabled,
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 emptyList()
             }
@@ -639,11 +683,15 @@ open class SharedToonRepository(
             val existing = store.getSeenByWorkIds(candidateWorkIds)
             val historiesByKey = try {
                 store.getHistoryByWorkIds(candidateWorkIds).associateBy { it.workId().storageKey() }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 emptyMap()
             }
             val totalsByKey = try {
                 store.getCatalogTotalsByWorkIds(candidateWorkIds)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 emptyMap()
             }
@@ -655,7 +703,7 @@ open class SharedToonRepository(
                             try {
                                 val workId = writableWorkId(item) ?: return@withPermit null
                                 val key = workId.storageKey()
-                                val epPage = loadEpisodes(item, 1)
+                                val epPage = loadEpisodes(item, 1, background = true)
                                 val latestEp = epPage.items.firstOrNull() ?: return@withPermit null
                                 val latestWrId = latestEp.wrId
                                 val notifyKey = "$key|$latestWrId"
@@ -676,12 +724,10 @@ open class SharedToonRepository(
                                     store.recordCatalogTotal(workId, countedTotal, nowMs)
                                 }
 
-                                var changed = false
                                 if (countedTotal != null && workHistory != null) {
                                     val updatedHistory = workHistory.withMergedTotal(countedTotal)
                                     if (updatedHistory !== workHistory) {
                                         store.upsertHistory(updatedHistory)
-                                        changed = true
                                     }
                                 }
 
@@ -704,7 +750,9 @@ open class SharedToonRepository(
                                 } else {
                                     null
                                 }
-                                Triple(seen, unseenItem, changed)
+                                seen to unseenItem
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (_: Exception) {
                                 null
                             }
@@ -716,20 +764,14 @@ open class SharedToonRepository(
                 if (outcome == null) continue
                 updatedSeen.add(outcome.first)
                 outcome.second?.let { unseen.add(it) }
-                if (outcome.third) {
-                    historyChanged = true
-                }
             }
         }
 
         if (updatedSeen.isNotEmpty()) {
             store.upsertSeenAll(updatedSeen)
         }
-        if (historyChanged) {
-            syncManager?.triggerDebouncedPush()
-        }
 
-        return unseen
+        unseen
     }
 
     private suspend fun applyFlags(items: List<ToonItem>, touchFavorites: Boolean = true): List<ToonItem> {
@@ -791,29 +833,31 @@ open class SharedToonRepository(
 
     suspend fun toggleFavorite(item: ToonItem): Boolean? = withContext(Dispatchers.IO) {
         val workId = writableWorkId(item) ?: return@withContext null
-        val exists = store.hasFavorite(workId)
-        val result = if (exists) {
-            store.deleteFavorite(workId)
-            store.recordTombstone("FAVORITE", workId.storageKey(), now())
-            false
-        } else {
-            val effectiveThumb = item.thumbUrl.ifBlank {
-                store.getHistory(workId)?.toonThumbUrl.orEmpty()
+        val result = store.inTransaction {
+            val exists = store.hasFavorite(workId)
+            if (exists) {
+                store.deleteFavorite(workId)
+                store.recordTombstone("FAVORITE", workId.storageKey(), now())
+                false
+            } else {
+                val effectiveThumb = item.thumbUrl.ifBlank {
+                    store.getHistory(workId)?.toonThumbUrl.orEmpty()
+                }
+                store.upsertFavorite(
+                    FavoriteRecord(
+                        sourceId = workId.sourceId,
+                        id = workId.toonId,
+                        title = item.title,
+                        thumbUrl = effectiveThumb,
+                        href = item.href,
+                        genre = item.genre,
+                        updatedAt = item.updatedAt,
+                        savedAt = now(),
+                    ),
+                )
+                store.deleteTombstone("FAVORITE", workId.storageKey())
+                true
             }
-            store.upsertFavorite(
-                FavoriteRecord(
-                    sourceId = workId.sourceId,
-                    id = workId.toonId,
-                    title = item.title,
-                    thumbUrl = effectiveThumb,
-                    href = item.href,
-                    genre = item.genre,
-                    updatedAt = item.updatedAt,
-                    savedAt = now(),
-                ),
-            )
-            store.deleteTombstone("FAVORITE", workId.storageKey())
-            true
         }
         syncManager?.triggerDebouncedPush()
         result
@@ -846,6 +890,7 @@ open class SharedToonRepository(
                 updatedAt = now(),
             ),
         )
+        syncManager?.triggerDebouncedPush()
     }
 
     suspend fun markEpisodeRead(workId: WorkId, wrId: String, lastPage: Int = 0): Long =
@@ -908,44 +953,50 @@ open class SharedToonRepository(
     suspend fun saveHistoryRecord(history: ReadHistoryRecord) = withContext(Dispatchers.IO) {
         val workId = writableId(history.sourceId, history.toonId) ?: return@withContext
         val stored = if (history.sourceId == workId.sourceId) history else history.copy(sourceId = workId.sourceId)
-        store.upsertHistory(stored)
-        store.deleteTombstone("HISTORY", workId.storageKey())
-        val nowMs = now()
-        val existing = store.getSeenByWorkIds(listOf(workId))[workId.storageKey()]
-        val safeNotifiedKey = existing?.notifiedKey?.takeIf { it.isNotBlank() }
-            ?: "${workId.storageKey()}|${stored.lastWrId}"
-        store.upsertSeenAll(
-            listOf(
-                SeenRecord(
-                    sourceId = workId.sourceId,
-                    id = workId.toonId,
-                    title = stored.toonTitle,
-                    updatedAt = existing?.updatedAt,
-                    firstSeenAt = existing?.firstSeenAt ?: nowMs,
-                    lastSeenAt = nowMs,
-                    notifiedKey = safeNotifiedKey,
+        store.inTransaction {
+            store.upsertHistory(stored)
+            store.deleteTombstone("HISTORY", workId.storageKey())
+            val nowMs = now()
+            val existing = store.getSeenByWorkIds(listOf(workId))[workId.storageKey()]
+            val safeNotifiedKey = existing?.notifiedKey?.takeIf { it.isNotBlank() }
+                ?: "${workId.storageKey()}|${stored.lastWrId}"
+            store.upsertSeenAll(
+                listOf(
+                    SeenRecord(
+                        sourceId = workId.sourceId,
+                        id = workId.toonId,
+                        title = stored.toonTitle,
+                        updatedAt = existing?.updatedAt,
+                        firstSeenAt = existing?.firstSeenAt ?: nowMs,
+                        lastSeenAt = nowMs,
+                        notifiedKey = safeNotifiedKey,
+                    ),
                 ),
-            ),
-        )
+            )
+        }
         syncManager?.triggerDebouncedPush()
     }
 
     suspend fun deleteHistory(workId: WorkId) = withContext(Dispatchers.IO) {
-        store.deleteHistory(workId)
-        store.recordTombstone("HISTORY", workId.storageKey(), now())
+        store.inTransaction {
+            store.deleteHistory(workId)
+            store.recordTombstone("HISTORY", workId.storageKey(), now())
+        }
         syncManager?.triggerDebouncedPush()
     }
 
     suspend fun clearHistory(sourceId: String) = withContext(Dispatchers.IO) {
         val sid = sourceId.ifBlank { WorkId.DEFAULT_SOURCE }
-        val rows = store.getHistoryBySource(sid)
-        val nowMs = now()
-        if (rows.isNotEmpty()) {
-            store.recordTombstones(
-                rows.map { TombstoneRecord("HISTORY", it.workId().storageKey(), nowMs) },
-            )
+        store.inTransaction {
+            val rows = store.getHistoryBySource(sid)
+            val nowMs = now()
+            if (rows.isNotEmpty()) {
+                store.recordTombstones(
+                    rows.map { TombstoneRecord("HISTORY", it.workId().storageKey(), nowMs) },
+                )
+            }
+            store.clearHistoryBySource(sid)
         }
-        store.clearHistoryBySource(sid)
         syncManager?.triggerDebouncedPush()
     }
 

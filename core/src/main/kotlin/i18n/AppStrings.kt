@@ -27,9 +27,6 @@ interface AppStrings {
     val actionClose: String
     val actionDelete: String
     val actionDisconnect: String
-    val actionAdd: String
-    val actionSave: String
-    val msgSaveFailed: String
     val actionCopy: String
     val actionCopyCode: String
     val labelSelected: String
@@ -39,17 +36,12 @@ interface AppStrings {
     val actionPrev: String
     val actionNext: String
     val actionJump: String
-    val actionSelectAll: String
-    val actionDeselectAll: String
-    val actionEdit: String
-    val actionRemove: String
 
     // 3. Browse & Library
     val placeholderSearchTitle: String
     val placeholderSearchFileName: String
     val actionSearch: String
     val actionSearchClose: String
-    val actionSearchExecute: String
     val actionSearchClear: String
     fun searchResultCount(count: Int): String
     fun searchResultEmpty(query: String): String
@@ -58,7 +50,6 @@ interface AppStrings {
     val promptAddMangaFolder: String
     val promptAddFolder: String
     val actionAddFolder: String
-    val titlePickMangaFolder: String
     val hintLibraryScan: String
     fun registeredFolderCount(count: Int): String
     val noRegisteredFolders: String
@@ -70,7 +61,6 @@ interface AppStrings {
 
     // 4. Series & Detail
     val errorNoSeriesInfo: String
-    val errorFailedToLoadEpisodes: String
     fun actionResumeSeriesWithProgress(progress: String): String
     val actionResume: String
     val actionStartFromBeginning: String
@@ -89,11 +79,7 @@ interface AppStrings {
     val progressModePercentageDesc: String
     val progressModeHidden: String
     val progressModeHiddenDesc: String
-    fun formatEpisodeNumber(order: Int): String
     fun formatItemCount(count: Int): String
-    fun episodeItemCount(count: Int): String
-    val sortOldestFirst: String
-    val sortNewestFirst: String
     val sortDefault: String
     val sortNameAsc: String
     val sortNameDesc: String
@@ -144,7 +130,6 @@ interface AppStrings {
     val actionNextEpisode: String
     val actionEpisodeList: String
     fun labelPageNumber(page: Int): String
-    val titlePageJump: String
     fun titlePageJumpRange(maxPage: Int): String
     val labelJumpTargetPage: String
     val promptLastPage: String
@@ -157,7 +142,6 @@ interface AppStrings {
     val errorImageLoadFailed: String
     val errorCannotLoadImage: String
     val errorNoImagesToLoad: String
-    val errorFailedToLoadImages: String
     val toastAutoSwitchedToScroll: String
 
     // 6. Downloads & History
@@ -211,7 +195,6 @@ interface AppStrings {
     val labelSourceSmb: String
     val labelSourceWebDav: String
     val labelSourceJs: String
-    val labelSourceWeb: String
     fun subtitleSmbPath(host: String, share: String): String
     val subtitleSmbDefault: String
     fun subtitleWebDavUrl(url: String): String
@@ -244,9 +227,7 @@ interface AppStrings {
     val labelWebDavUrl: String
     val labelWebDavServerUrl: String
     val labelUsernameOptional: String
-    val labelUsernameShortOptional: String
     val labelPasswordOptional: String
-    val labelPasswordFullOptional: String
     val statusCheckingConnection: String
     val actionRegister: String
     val actionTestConnection: String
@@ -262,8 +243,6 @@ interface AppStrings {
 
     // 8. Sync & Backup
     val sectionCloudSyncAndPairing: String
-    val titleCloudSync: String
-    val descCloudSync: String
     fun labelLastSyncedAt(time: String): String
     val labelNoSyncHistory: String
     val statusSyncInProgress: String
@@ -272,15 +251,11 @@ interface AppStrings {
     val actionSyncNow: String
     val actionOpenPairingDialog: String
     val actionOpenConnectDialog: String
-    val actionOpenConnectDialogShort: String
     val labelAutoSync: String
     val descAutoSync: String
-    val labelServerProxy: String
-    val descServerProxy: String
 
     // Network Settings
     val sectionNetwork: String
-    val labelProxyMode: String
     val labelProxyDirect: String
     val descProxyDirect: String
     val labelProxyServer: String
@@ -326,7 +301,6 @@ interface AppStrings {
     // 9. Settings
     val sectionGeneralSettings: String
     val descGeneralSettings: String
-    val sectionLanguage: String
     val labelLanguage: String
     val langAuto: String
     val sectionViewerSettings: String
@@ -383,32 +357,13 @@ interface AppStrings {
     val msgUpdateCheckFailed: String
     fun msgLatestVersionInUse(version: String): String
     val msgUpdateDownloadFailed: String
-    val msgUpdateDownloadComplete: String
-    val msgSyncSuccess: String
-    val msgSyncFailed: String
-    val msgMasterKeyReissued: String
-    val msgMasterKeyReissueFailed: String
     val msgPairingCodeIssueFailed: String
-    val msgInvalid6DigitCode: String
     val msgInvalidMasterKey: String
     val msgDataImportSuccess: String
     val msgDataImportFailed: String
-    val msgBackupExportSuccess: String
     val msgBackupExportFailed: String
-    val msgBackupRestoreSuccess: String
     val msgBackupRestoreFailed: String
-    val msgConnectionTestSuccess: String
-    val msgConnectionTestFailed: String
     val msgSourceSaved: String
-    val msgSourceDeleted: String
-    val msgSourceFolderAdded: String
-    val msgSourceFolderRemoved: String
-    val msgSourceImportSuccess: String
-    val msgSourceImportFailed: String
-    val msgHistoryCleared: String
-    val msgDownloadStarted: String
-    val msgDownloadFailed: String
-    fun msgDownloadCompleted(title: String): String
     val msgCopiedToClipboard: String
     val msgErrorOccurred: String
 }

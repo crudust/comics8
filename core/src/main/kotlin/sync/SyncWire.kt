@@ -9,17 +9,31 @@ object SyncWire {
         return sourceId.isNotBlank() && sourceId != WorkId.LOCAL_SOURCE
     }
 
-    fun workId(obj: JSONObject, preferId: Boolean): WorkId? {
-        val rawSource = obj.optString("sourceId")
-        if (rawSource == WorkId.LOCAL_SOURCE) return null
-        val sourceId = rawSource.ifBlank { WorkId.DEFAULT_SOURCE }
+    fun workId(
+        sourceId: String?,
+        id: String?,
+        toonId: String?,
+        preferId: Boolean,
+        allowLocal: Boolean = false,
+    ): WorkId? {
+        val rawSource = sourceId.orEmpty().trim()
+        if (!allowLocal && rawSource == WorkId.LOCAL_SOURCE) return null
+        val resolvedSource = rawSource.ifBlank { WorkId.DEFAULT_SOURCE }
         val local = if (preferId) {
-            obj.optString("id").ifBlank { obj.optString("toonId") }
+            id.orEmpty().ifBlank { toonId.orEmpty() }
         } else {
-            obj.optString("toonId").ifBlank { obj.optString("id") }
+            toonId.orEmpty().ifBlank { id.orEmpty() }
         }
-        return WorkId.stored(sourceId, local)
+        return WorkId.stored(resolvedSource, local)
     }
+
+    fun workId(obj: JSONObject, preferId: Boolean): WorkId? = workId(
+        sourceId = if (obj.isNull("sourceId")) null else obj.optString("sourceId"),
+        id = if (obj.isNull("id")) null else obj.optString("id"),
+        toonId = if (obj.isNull("toonId")) null else obj.optString("toonId"),
+        preferId = preferId,
+        allowLocal = false,
+    )
 
     fun tombstoneEntityId(entityId: String): String {
         val work = WorkId.parse(entityId)

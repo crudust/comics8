@@ -47,8 +47,12 @@ object FallbackDns : Dns {
                 getCached(host)?.let { return@synchronized it }
 
                 // Try system DNS first
+                var systemAddresses: List<InetAddress>? = null
                 try {
                     val addresses = Dns.SYSTEM.lookup(host)
+                    if (addresses.isNotEmpty()) {
+                        systemAddresses = addresses
+                    }
                     val hasIpv4 = addresses.any { it is Inet4Address }
                     if (hasIpv4) {
                         putCached(host, addresses)
@@ -64,9 +68,18 @@ object FallbackDns : Dns {
                     return@synchronized dohAddresses
                 }
 
-                // Last fallback to system DNS or throw
+                // Last fallback to IPv6-only system DNS result (cached to avoid repeated DoH stalls)
+                if (systemAddresses != null) {
+                    putCached(host, systemAddresses)
+                    return@synchronized systemAddresses
+                }
+
                 try {
-                    Dns.SYSTEM.lookup(host)
+                    val lastTry = Dns.SYSTEM.lookup(host)
+                    if (lastTry.isNotEmpty()) {
+                        putCached(host, lastTry)
+                    }
+                    lastTry
                 } catch (_: Exception) {
                     throw UnknownHostException("Unable to resolve host \"$host\": No address associated with hostname")
                 }

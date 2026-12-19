@@ -23,6 +23,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,12 +69,15 @@ fun SeriesPane(
         return
     }
 
+    var lastSeenTrigger by remember { mutableIntStateOf(state.scrollToTopTrigger) }
     LaunchedEffect(state.scrollToTopTrigger) {
-        if (state.scrollToTopTrigger > 0) {
+        if (state.scrollToTopTrigger > lastSeenTrigger) {
+            lastSeenTrigger = state.scrollToTopTrigger
             listState.scrollToItem(0)
         }
     }
 
+    val distinctEpisodes = remember(state.episodes) { state.episodes.distinctBy { it.wrId } }
     val episodeErr = state.episodeError
     Box(modifier = modifier.fillMaxSize()) {
         when {
@@ -95,7 +102,7 @@ fun SeriesPane(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                     ) {
-                        items(state.episodes.distinctBy { it.wrId }, key = { it.wrId }) { ep ->
+                        items(distinctEpisodes, key = { it.wrId }) { ep ->
                             EpisodeCard(
                                 episode = ep,
                                 highlighted = ep.wrId == state.highlightedEpisodeId,

@@ -172,15 +172,13 @@ object BackupWireCodec {
         )
     }
 
-    fun workId(sourceId: String?, id: String?, toonId: String?, preferId: Boolean): WorkId? =
-        SyncWire.workId(
-            JSONObject().apply {
-                sourceId?.let { put("sourceId", it) }
-                id?.let { put("id", it) }
-                toonId?.let { put("toonId", it) }
-            },
-            preferId,
-        )
+    fun workId(
+        sourceId: String?,
+        id: String?,
+        toonId: String?,
+        preferId: Boolean,
+        allowLocal: Boolean = false,
+    ): WorkId? = SyncWire.workId(sourceId, id, toonId, preferId, allowLocal)
 
     private fun JSONObject.objects(key: String): List<JSONObject> {
         val array = optJSONArray(key) ?: JSONArray()

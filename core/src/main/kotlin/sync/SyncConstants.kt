@@ -8,7 +8,6 @@ object SyncConstants {
     const val KEY_AUTO_SYNC = "sync_auto_enabled"
     const val KEY_LAST_SYNCED_AT = "sync_last_at"
     const val KEY_LAST_LOCAL_SYNC_AT = "sync_last_local_at"
-    const val KEY_USE_SERVER_PROXY = "sync_use_server_proxy"
 
     const val REMOTE_DISCOVERY_URL = "https://raw.githubusercontent.com/crudust/comics8/main/server.json"
 
@@ -65,8 +64,6 @@ object SyncConstants {
 
     fun versionUrl(serverUrl: String = DEFAULT_SERVER_URL): String = "${apiRoot(serverUrl)}/version"
 
-    fun healthUrl(serverUrl: String = DEFAULT_SERVER_URL): String = "${apiRoot(serverUrl)}/health"
-
     fun proxyBaseUrl(serverUrl: String = DEFAULT_SERVER_URL): String = "${apiRoot(serverUrl)}/proxy"
 
     fun proxyUrl(targetUrl: String, serverUrl: String = DEFAULT_SERVER_URL): String {
@@ -80,22 +77,26 @@ object SyncConstants {
     fun subscriptionStatusUrl(serverUrl: String = DEFAULT_SERVER_URL): String = "${apiRoot(serverUrl)}/subscription/status"
 
     fun resolveDownloadUrl(downloadPath: String, serverUrl: String = DEFAULT_SERVER_URL): String {
+        if (downloadPath.isBlank()) return ""
         if (downloadPath.startsWith("http://") || downloadPath.startsWith("https://")) {
             return downloadPath
         }
-        val origin = try {
-            val uri = java.net.URI(serverUrl)
-            if (uri.scheme != null && uri.authority != null) {
-                "${uri.scheme}://${uri.authority}"
-            } else {
-                val defUri = java.net.URI(DEFAULT_SERVER_URL)
-                "${defUri.scheme}://${defUri.authority}"
-            }
-        } catch (_: Exception) {
-            val defUri = java.net.URI(DEFAULT_SERVER_URL)
-            "${defUri.scheme}://${defUri.authority}"
-        }
+        val origin = extractOrigin(serverUrl) ?: extractOrigin(DEFAULT_SERVER_URL) ?: return downloadPath
         val cleaned = if (downloadPath.startsWith("/")) downloadPath else "/$downloadPath"
         return "$origin$cleaned"
+    }
+
+    private fun extractOrigin(url: String): String? {
+        if (url.isBlank()) return null
+        return try {
+            val uri = java.net.URI(url)
+            if (!uri.scheme.isNullOrBlank() && !uri.authority.isNullOrBlank()) {
+                "${uri.scheme}://${uri.authority}"
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 }

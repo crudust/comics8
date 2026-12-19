@@ -80,5 +80,21 @@ class SyncWireTest {
         assertThat(reqUrl).isEqualTo("https://sync.comics8.example.com/pair/request")
         assertThat(confUrl).isEqualTo("https://sync.comics8.example.com/pair/confirm")
     }
+
+    @Test
+    fun workIdStringOverloadHonorsAllowLocalFlag() {
+        assertThat(SyncWire.workId(WorkId.LOCAL_SOURCE, "book1", null, preferId = true, allowLocal = false)).isNull()
+        assertThat(SyncWire.workId(WorkId.LOCAL_SOURCE, "book1", null, preferId = true, allowLocal = true))
+            .isEqualTo(WorkId.local("book1"))
+    }
+
+    @Test
+    fun resolveDownloadUrlNeverProducesNullOrigin() {
+        assertThat(SyncConstants.resolveDownloadUrl("", "")).isEmpty()
+        val resolved = SyncConstants.resolveDownloadUrl("/apk/app.apk", "")
+        assertThat(resolved).doesNotContain("null://null")
+        assertThat(SyncConstants.resolveDownloadUrl("/apk/app.apk", "https://cdn.example.com/api"))
+            .isEqualTo("https://cdn.example.com/apk/app.apk")
+    }
 }
 

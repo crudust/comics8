@@ -97,14 +97,6 @@ internal class SourceManagementCoordinator(
         }
     }
 
-    fun openAddSourceSheet() {
-        state.update { it.copy(showAddSourceSheet = true) }
-    }
-
-    fun dismissAddSourceSheet() {
-        state.update { it.copy(showAddSourceSheet = false) }
-    }
-
     fun openNetworkSourceDialog(protocol: NetworkProtocol) {
         val defaultName = if (protocol == NetworkProtocol.SMB) "SMB 저장소" else "WebDAV 저장소"
         state.update {
@@ -113,7 +105,6 @@ internal class SourceManagementCoordinator(
                 networkTesting = false,
                 networkTestMessage = null,
                 networkTestSucceeded = false,
-                showAddSourceSheet = false,
             )
         }
     }
@@ -230,7 +221,6 @@ internal class SourceManagementCoordinator(
                     requireAdd = true,
                     failureMessage = "failed to register ${source.id}",
                 )
-                dismissAddSourceSheet()
                 setActiveSource(source.id)
             } catch (e: CancellationException) {
                 throw e
@@ -293,6 +283,8 @@ internal class SourceManagementCoordinator(
                     )
                 }
                 onResult(true, null)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 onResult(false, e.message ?: "네트워크 설정 저장에 실패했습니다")
             }
@@ -329,6 +321,8 @@ internal class SourceManagementCoordinator(
                     )
                 }
                 onResult(true, null)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 onResult(false, e.message ?: "JS 스크립트 저장에 실패했습니다")
             }
@@ -339,16 +333,7 @@ internal class SourceManagementCoordinator(
 
     fun openAddWebDav() = openNetworkSourceDialog(NetworkProtocol.WEBDAV)
 
-    fun requestAddLocalFolder() {
-        state.update { it.copy(pendingLibraryTreePick = true) }
-    }
-
-    fun consumeLibraryTreePick() {
-        state.update { it.copy(pendingLibraryTreePick = false) }
-    }
-
     fun addLibraryRootPath(key: String, refreshForce: Boolean = false) {
-        if (state.value.activeSourceId != WorkId.LOCAL_SOURCE) return
         platform.onLocalFolderAdded(key)
         val current = sourceSettings.libraryRoots()
         if (key !in current) {
@@ -357,15 +342,15 @@ internal class SourceManagementCoordinator(
         state.update {
             it.copy(
                 libraryRoots = sourceSettings.libraryRoots(),
-                pendingLibraryTreePick = false,
             )
         }
-        controller.browseSearch.clearCatalogCaches()
-        controller.browseSearch.refresh(force = refreshForce)
+        controller.browseSearch.clearCatalogCache(WorkId.LOCAL_SOURCE)
+        if (state.value.activeSourceId == WorkId.LOCAL_SOURCE) {
+            controller.browseSearch.refresh(force = refreshForce)
+        }
     }
 
     fun addLibraryRootFromPicker() {
-        if (state.value.activeSourceId != WorkId.LOCAL_SOURCE) return
         val dir = platform.pickLibraryFolder() ?: return
         val path = try {
             dir.canonicalPath
@@ -377,12 +362,13 @@ internal class SourceManagementCoordinator(
     }
 
     fun removeLibraryRoot(key: String, refreshForce: Boolean = false) {
-        if (state.value.activeSourceId != WorkId.LOCAL_SOURCE) return
         platform.onLocalFolderRemoved(key)
         sourceSettings.setLibraryRoots(sourceSettings.libraryRoots().filterNot { it == key })
         state.update { it.copy(libraryRoots = sourceSettings.libraryRoots()) }
-        controller.browseSearch.clearCatalogCaches()
-        controller.browseSearch.refresh(force = refreshForce)
+        controller.browseSearch.clearCatalogCache(WorkId.LOCAL_SOURCE)
+        if (state.value.activeSourceId == WorkId.LOCAL_SOURCE) {
+            controller.browseSearch.refresh(force = refreshForce)
+        }
     }
 
     fun ensureLocalSourceLoaded() {
@@ -480,18 +466,6 @@ internal class SourceManagementCoordinator(
                 }
                 curr.copy(items = updated, readCounts = nextCounts)
             }
-        }
-    }
-
-    fun refreshCurrentListingProgress() {
-        val current = state.value
-        if (current.activeSourceId == null) return
-        scope.launch {
-            val updated = repository.refreshProgress(current.items)
-            current.tab?.let { tab ->
-                controller.browseSearch.updateCachedItems(tab, updated)
-            }
-            state.update { it.copy(items = updated) }
         }
     }
 }

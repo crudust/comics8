@@ -38,9 +38,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.comics8.core.i18n.AppStrings
-import com.comics8.core.i18n.displaySourceTitle
-import com.comics8.core.source.SourceRegistry
 import com.comics8.core.source.SourceType
 import com.comics8.shared.ui.icons.Cloud
 import com.comics8.shared.ui.icons.Description
@@ -141,18 +138,6 @@ fun ErrorPane(
             Text(actionLabel ?: strings.actionRetry)
         }
     }
-}
-
-fun sourceChipLabel(sourceId: String, registry: SourceRegistry, strings: AppStrings): String =
-    registry.displaySourceTitle(sourceId, strings)
-
-@Composable
-fun Badge(
-    text: String,
-    modifier: Modifier = Modifier,
-    tone: AppBadgeTone = AppBadgeTone.PRIMARY,
-) {
-    AppBadge(text = text, modifier = modifier, tone = tone)
 }
 
 @Composable

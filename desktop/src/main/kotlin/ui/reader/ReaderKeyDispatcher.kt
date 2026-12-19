@@ -11,6 +11,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import com.comics8.desktop.ui.DesktopUiState
 import com.comics8.desktop.ui.Screen
+import com.comics8.shared.ui.components.StackEventDispatcher
 
 internal val LocalReaderKeyDispatcher = staticCompositionLocalOf<ReaderKeyDispatcher?> { null }
 
@@ -59,23 +60,7 @@ internal data class ReaderKeyInput(
  * Routes window-level viewer key events to the active [ReaderPane] handler without depending on
  * Compose focus retention across mode transitions or overlay button clicks.
  */
-internal class ReaderKeyDispatcher {
-    private val handlers = LinkedHashSet<(ReaderKeyInput) -> Boolean>()
-
-    fun register(handler: (ReaderKeyInput) -> Boolean) {
-        handlers.remove(handler)
-        handlers.add(handler)
-    }
-
-    fun unregister(handler: (ReaderKeyInput) -> Boolean) {
-        handlers.remove(handler)
-    }
-
-    fun dispatch(input: ReaderKeyInput): Boolean {
-        val active = handlers.lastOrNull() ?: return false
-        return active(input)
-    }
-
+internal class ReaderKeyDispatcher : StackEventDispatcher<ReaderKeyInput>() {
     fun dispatch(event: KeyEvent): Boolean =
         dispatch(
             ReaderKeyInput(

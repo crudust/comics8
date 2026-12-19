@@ -68,4 +68,40 @@ class SourceBootstrapTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun prepareDoesNotMutateRegistryUntilRegisterAndMigrate() {
+        val dir = createTempDirectory("source-bootstrap-split").toFile()
+        try {
+            val prefs = InMemoryKeyValuePrefs()
+            val settings = StoredSourceSettings(KeyValueSourcePreferenceStore(prefs))
+            settings.migrateIfNeeded()
+            val jsStore = JsPackStore(File(dir, "js"))
+            val networkStore = NetworkSourceStore(
+                File(dir, "network-connections.json"),
+                File(dir, "cache"),
+            )
+            networkStore.save(
+                NetworkSourceConfig(
+                    id = "network-split",
+                    name = "SplitNAS",
+                    protocol = NetworkProtocol.SMB,
+                    host = "192.168.0.3",
+                    share = "comics",
+                ),
+            )
+            val registry = SourceRegistry()
+
+            val loaded = SourceBootstrap.prepare(jsStore, networkStore)
+            assertThat(registry.all()).isEmpty()
+            assertThat(loaded.networkSources.map { it.id }).containsExactly("network-split")
+
+            val ids = SourceBootstrap.registerAndMigrate(loaded, registry, jsStore, settings)
+            assertThat(ids).containsExactly("network-split")
+            assertThat(registry.getOrNull("network-split")).isNotNull()
+            assertThat(settings.installedIds()).contains("network-split")
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

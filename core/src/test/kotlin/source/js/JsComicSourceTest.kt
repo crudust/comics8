@@ -160,6 +160,32 @@ class JsComicSourceTest {
         assertThat(source.imageReferer("https://cfg.test/a.jpg")).isEqualTo("https://cfg.test/english")
     }
 
+    @Test
+    fun missingHooksDoNotInitializeSecondHookLane() {
+        val script = """
+            var source = {
+              id: "minimal",
+              displayName: "Minimal",
+              apiLevel: 1,
+              origin: "https://minimal.test",
+              loadListing: function () { return { items: [], pageInfo: { currentPage: 1, lastPage: 1 } }; },
+              loadEpisodes: function () { return { items: [], pageInfo: { currentPage: 1, lastPage: 1 } }; },
+              resolveImages: function () { return ["https://minimal.test/1.jpg"]; }
+            };
+        """.trimIndent()
+        val source = JsComicSource.fromScript(script, "minimal.js")
+        val item = ToonItem(id = "1", title = "One", thumbUrl = "", href = "https://minimal.test/1", sourceId = "minimal")
+
+        assertThat(source.ownsHost("other.example")).isFalse()
+        assertThat(source.imageReferer("https://other.example/1.jpg")).isEqualTo("https://minimal.test")
+        assertThat(source.imageFallbacks("https://other.example/1.jpg")).isEmpty()
+        assertThat(source.useProxy("https://other.example/1.jpg")).isTrue()
+        assertThat(source.coverUrl("1")).isNull()
+        assertThat(source.supportsChapterNotifications(item)).isFalse()
+        assertThat(source.notificationCandidates(listOf(item))).containsExactly(item)
+        assertThat(source.isHookLaneInitialized).isFalse()
+    }
+
     private fun loadHello(): JsComicSource =
         JsComicSource.fromScript(JsTestResources.read("js/hello.js"), "hello.js")
 }

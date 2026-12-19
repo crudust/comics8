@@ -2,11 +2,10 @@ package com.comics8.desktop.ui
 
 import com.comics8.core.app.PlatformHost
 import com.comics8.core.app.SharedAppController
+import com.comics8.core.data.SharedToonRepository
 import com.comics8.core.i18n.AppStrings
 import com.comics8.core.model.AppUpdateState
 import com.comics8.core.model.EpisodeItem
-import com.comics8.core.model.ToonItem
-import com.comics8.core.model.ViewMode
 import com.comics8.core.source.LocalImageUri
 import com.comics8.core.source.SourceSettings
 import com.comics8.core.source.js.JsPackStore
@@ -20,14 +19,14 @@ import com.comics8.core.sync.AppUpdateChecker
 import com.comics8.desktop.DesktopVersion
 import com.comics8.desktop.ExternalTargetResolver
 import com.comics8.desktop.data.DesktopSourcePrefs
-import com.comics8.desktop.data.DesktopToonRepository
 import com.comics8.desktop.data.DesktopUpdateManager
 import com.comics8.desktop.data.defaultDesktopKeyValuePrefs
-import com.comics8.desktop.ui.util.DesktopFolderPicker
 import com.comics8.desktop.ui.util.DesktopCoil
+import com.comics8.desktop.ui.util.DesktopFolderPicker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.StateFlow
@@ -35,15 +34,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.file.Files
+import kotlin.system.exitProcess
 
 class DesktopViewModel(
-    val repository: DesktopToonRepository,
+    val repository: SharedToonRepository,
     jsPackStore: JsPackStore,
     networkSourceStore: NetworkSourceStore,
     private val pickLibraryFolder: () -> File? = { DesktopFolderPicker.pickDirectory() },
     private val keyValuePrefs: KeyValuePrefs = defaultDesktopKeyValuePrefs(),
+    private val onRequestExit: () -> Unit = { exitProcess(0) },
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var externalOpenJob: Job? = null
 
     private val platform = object : PlatformHost {
         override val prefs: KeyValuePrefs = keyValuePrefs
@@ -84,7 +86,11 @@ class DesktopViewModel(
         override suspend fun downloadAndInstallUpdate(
             downloadUrl: String,
             onProgress: (Float) -> Unit,
-        ): Result<Unit> = DesktopUpdateManager.downloadAndApplyUpdate(downloadUrl, onProgress)
+        ): Result<Unit> = DesktopUpdateManager.downloadAndApplyUpdate(
+            downloadUrl = downloadUrl,
+            onProgress = onProgress,
+            onRequestExit = onRequestExit,
+        )
     }
 
     val controller: SharedAppController = SharedAppController(
@@ -98,16 +104,10 @@ class DesktopViewModel(
     val state: StateFlow<DesktopUiState> = controller.state
 
     override fun close() {
+        externalOpenJob?.cancel()
         controller.close()
         scope.cancel()
     }
-
-    fun goBack(): Boolean = controller.goBack()
-    fun goForward(): Boolean = controller.goForward()
-
-    fun startUpdate() = controller.startUpdate()
-
-    fun closeAddSourceSheet() = controller.dismissAddSourceSheet()
 
     fun importJsFile(file: File) {
         scope.launch {
@@ -127,53 +127,49 @@ class DesktopViewModel(
         }
     }
 
-    fun addLibraryRoot() = controller.addLibraryRootFromPicker()
-    fun removeLibraryRoot(path: String) = controller.removeLibraryRoot(path)
-
-    fun refresh() = controller.refresh(force = false)
-
-    fun openSeries(item: ToonItem) = controller.openSeries(item)
-    fun nextPage() = controller.nextPage()
-    fun prevPage() = controller.prevPage()
-    fun nextEpisodePage() = controller.nextEpisodePage()
-    fun prevEpisodePage() = controller.prevEpisodePage()
-    fun closeSeries() = controller.closeSeries()
-
     fun exportBackup(file: File, onResult: (Boolean, String) -> Unit) =
         controller.exportBackupWithWriter({ json -> file.writeText(json, Charsets.UTF_8) }, onResult)
 
     fun importBackup(file: File, onResult: (Boolean, String) -> Unit) =
         controller.importBackupWithReader({ file.readText(Charsets.UTF_8) }, onResult)
 
-    fun openEpisode(episode: EpisodeItem) = controller.openEpisode(episode)
-
     fun openExternalArchive(file: File) {
-        val target = try {
-            file.toPath().toAbsolutePath().normalize().toFile()
-        } catch (_: Exception) {
-            file.absoluteFile
-        }
-        val resolved = ExternalTargetResolver.resolve(target)
-        if (resolved == null) {
-            val exists = target.exists() || try {
-                Files.exists(target.toPath())
-            } catch (_: Exception) {
-                false
-            }
-            controller.setSourceError(
-                if (!exists) {
-                    "파일 또는 폴더를 찾을 수 없습니다:\n${target.path}"
+        externalOpenJob?.cancel()
+        externalOpenJob = scope.launch {
+            val (target, resolved, exists) = withContext(Dispatchers.IO) {
+                val normalized = try {
+                    file.toPath().toAbsolutePath().normalize().toFile()
+                } catch (_: Exception) {
+                    file.absoluteFile
+                }
+                val found = ExternalTargetResolver.resolve(normalized)
+                val doesExist = if (found != null) {
+                    true
                 } else {
-                    val supported = if (RarArchive.isSupported) "ZIP, CBZ, RAR, CBR" else "ZIP, CBZ"
-                    "지원하는 만화 파일($supported)이나 이미지를 찾을 수 없습니다:\n${target.name}"
-                },
-            )
-            return
-        }
+                    normalized.exists() || try {
+                        Files.exists(normalized.toPath())
+                    } catch (_: Exception) {
+                        false
+                    }
+                }
+                Triple(normalized, found, doesExist)
+            }
+            if (resolved == null) {
+                controller.setSourceError(
+                    if (!exists) {
+                        "파일 또는 폴더를 찾을 수 없습니다:\n${target.path}"
+                    } else {
+                        val supported = if (RarArchive.isSupported) "ZIP, CBZ, RAR, CBR" else "ZIP, CBZ"
+                        "지원하는 만화 파일($supported)이나 이미지를 찾을 수 없습니다:\n${target.name}"
+                    },
+                )
+                return@launch
+            }
 
-        when (resolved) {
-            is ExternalTargetResolver.Target.Zip -> openExternalZip(resolved.file)
-            is ExternalTargetResolver.Target.Folder -> openExternalFolder(resolved.dir, resolved.initialFile)
+            when (resolved) {
+                is ExternalTargetResolver.Target.Zip -> openExternalZip(resolved.file)
+                is ExternalTargetResolver.Target.Folder -> openExternalFolder(resolved.dir, resolved.initialFile)
+            }
         }
     }
 
@@ -222,10 +218,5 @@ class DesktopViewModel(
         }
     }
 
-    fun setViewMode(mode: ViewMode) = controller.setViewMode(mode)
-    fun recordImageAspectRatio(index: Int, width: Int, height: Int) =
-        controller.recordImageAspectRatio(index, width, height)
-    fun updateViewportSize(widthDp: Int, heightDp: Int) = controller.updateViewportSize(widthDp, heightDp)
     fun toggleFullscreen() = controller.toggleFullscreen()
-    fun onAppBackgrounded() = controller.flushAndSyncOnBackground()
 }

@@ -14,8 +14,6 @@ interface ComicSource {
     val defaultPolicy: RequestPolicy
     val searchPlaceholder: String get() = "제목 검색"
 
-    val enabledByDefault: Boolean get() = false
-
     val kind: SourceKind get() = SourceKind.REMOTE
     val hostApiLevel: Int get() = HostApi.LEVEL
     val syncParticipates: Boolean get() = kind == SourceKind.REMOTE
@@ -33,13 +31,6 @@ interface ComicSource {
 
     val defaultProgressDisplayMode: com.comics8.core.model.ProgressDisplayMode
         get() = progressDisplay.mode
-
-    fun formatReadProgress(
-        lastReadOrder: Int,
-        total: com.comics8.core.model.EpisodeListingTotal?,
-        readCount: Int,
-        mode: com.comics8.core.model.ProgressDisplayMode = defaultProgressDisplayMode,
-    ): String = mode.format(lastReadOrder, total, readCount).orEmpty()
 
     suspend fun loadListing(catalogId: String, page: Int, http: SourceHttp): ListingPage
     suspend fun search(query: SearchQuery, http: SourceHttp): List<ToonItem>

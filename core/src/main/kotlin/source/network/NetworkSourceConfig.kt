@@ -1,8 +1,9 @@
 package com.comics8.core.source.network
 
+import com.comics8.core.source.local.LibraryScanIndex
+import com.comics8.core.util.AtomicFiles
 import org.json.JSONArray
 import org.json.JSONObject
-import com.comics8.core.source.local.LibraryScanIndex
 import java.io.File
 import java.util.UUID
 
@@ -151,19 +152,8 @@ class NetworkSourceStore(
     }
 
     private fun write(configs: List<NetworkSourceConfig>) {
-        file.parentFile?.mkdirs()
         val array = JSONArray()
         configs.forEach { array.put(it.toJson()) }
-        val tmp = File(file.parentFile, "${file.name}.part")
-        tmp.writeText(array.toString(), Charsets.UTF_8)
-        if (file.exists() && !file.delete()) error("연결 설정을 갱신할 수 없습니다")
-        if (!tmp.renameTo(file)) {
-            tmp.copyTo(file, overwrite = true)
-            tmp.delete()
-        }
-        file.setReadable(false, false)
-        file.setWritable(false, false)
-        file.setReadable(true, true)
-        file.setWritable(true, true)
+        AtomicFiles.writeAtomic(file, array.toString(), Charsets.UTF_8, ownerOnly = true)
     }
 }

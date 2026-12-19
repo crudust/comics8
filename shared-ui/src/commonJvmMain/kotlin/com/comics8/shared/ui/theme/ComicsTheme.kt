@@ -24,7 +24,6 @@ object MonochromeTheme {
     val Zinc200 = Color(0xFFE4E4E7)
     val Zinc300 = Color(0xFFD4D4D8)
     val Zinc400 = Color(0xFFA1A1AA)
-    val Zinc500 = Color(0xFF71717A)
     val Zinc600 = Color(0xFF52525B)
     val Zinc700 = Color(0xFF3F3F46)
     val Zinc800 = Color(0xFF27272A)
@@ -123,8 +122,6 @@ data class ComicsDimens(
     val compactButtonIconSize: Dp = 14.dp,
     val compactButtonHeight: Dp = 32.dp,
     val cardPadding: Dp = 16.dp,
-    val screenPadding: Dp = 16.dp,
-    val sectionSpacing: Dp = 16.dp,
 )
 
 val LocalExtendedColors = staticCompositionLocalOf { ComicsExtendedColors() }

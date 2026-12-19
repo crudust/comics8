@@ -99,6 +99,7 @@ internal class NetworkZipSession(
     val revision: FileRevision,
     private val channel: SeekableByteChannel,
     private val zip: ZipFile,
+    private val maxEntryBytes: Long = ZipArchive.MAX_ENTRY_BYTES,
 ) : AutoCloseable {
     private val lock = Any()
     private val lifecycleLock = Any()
@@ -133,9 +134,13 @@ internal class NetworkZipSession(
     fun readEntry(entryName: String): ByteArray = synchronized(lock) {
         lastAccess = System.currentTimeMillis()
         val entry = findEntry(entryName) ?: throw IOException("ZIP 항목을 찾을 수 없습니다: $entryName")
-        if (entry.size > ZipArchive.MAX_ENTRY_BYTES) throw IOException("ZIP 이미지가 너무 큽니다")
-        zip.getInputStream(entry).use { stream ->
-            stream.readBytes()
+        if (entry.size > maxEntryBytes) throw IOException("ZIP 이미지가 너무 큽니다")
+        try {
+            ZipArchive.CappedInputStream(zip.getInputStream(entry), maxEntryBytes).use { stream ->
+                stream.readBytes()
+            }
+        } catch (e: IllegalArgumentException) {
+            throw IOException("ZIP 이미지가 너무 큽니다", e)
         }
     }
 
@@ -148,40 +153,33 @@ internal class NetworkZipSession(
     fun listImageEntries(): List<String> = synchronized(lock) {
         lastAccess = System.currentTimeMillis()
         cachedImageEntries?.let { return it }
-        val entries = zip.entries
-        val imageNames = ArrayList<String>()
-        while (entries.hasMoreElements()) {
-            val candidate = entries.nextElement()
-            if (candidate.isDirectory) continue
-            val name = ZipArchive.tryNormalizeZipEntry(candidate.name) ?: continue
-            if (ZipImageNames.isImageEntry(name)) {
-                imageNames += name
-            }
-        }
-        imageNames.sortWith(NaturalSort)
-        imageNames.toList().also { cachedImageEntries = it }
+        ZipArchive.collectImageEntryNames(
+            entries = zip.entries,
+            isDirectory = { it.isDirectory },
+            nameOf = { it.name },
+        ).toList().also { cachedImageEntries = it }
     }
 
     private fun findEntry(requested: String): org.apache.commons.compress.archivers.zip.ZipArchiveEntry? {
         val normalized = ZipArchive.tryNormalizeZipEntry(requested) ?: requested
-        zip.getEntry(requested)?.let { return it }
-        zip.getEntry(normalized)?.let { return it }
-        val entries = zip.entries
-        while (entries.hasMoreElements()) {
-            val candidate = entries.nextElement()
-            if (candidate.isDirectory) continue
-            val name = ZipArchive.tryNormalizeZipEntry(candidate.name) ?: candidate.name
-            if (name == normalized || name == requested) return candidate
-        }
-        return null
+        return ZipArchive.findZipEntry(
+            requested = requested,
+            normalized = normalized,
+            lookupByName = { zip.getEntry(it) },
+            entries = { zip.entries },
+            isDirectory = { it.isDirectory },
+            nameOf = { it.name },
+        )
     }
 
     override fun close() = retire()
 
     private fun closeResources() {
         synchronized(lock) {
-            runCatching { zip.close() }
-            runCatching { channel.close() }
+            val zipClosed = runCatching { zip.close() }.isSuccess
+            if (!zipClosed) {
+                runCatching { channel.close() }
+            }
         }
     }
 }
@@ -220,19 +218,26 @@ internal object NetworkZipPool {
         backend: NetworkFileSystem,
         revisionHint: FileRevision,
     ): NetworkZipSession {
-        val observedRevision = revisionHint.takeIf { it != FileRevision.UNKNOWN }
-            ?: runCatching { backend.stat(path)?.revision }.getOrNull()
+        var observedRevision: FileRevision? = revisionHint.takeIf { it != FileRevision.UNKNOWN }
         if (observedRevision != null) {
             cached(Key(sourceId, path, observedRevision))?.let { return it }
+        } else if (hasActiveSessionFor(sourceId, path)) {
+            observedRevision = runCatching { backend.stat(path)?.revision }.getOrNull()
+            if (observedRevision != null) {
+                cached(Key(sourceId, path, observedRevision))?.let { return it }
+            }
         }
 
         val pathKey = PathKey(sourceId, path)
         val creationLock = creationLocks[(pathKey.hashCode() and Int.MAX_VALUE) % creationLocks.size]
         return synchronized(creationLock) create@{
-            val currentRevision = revisionHint.takeIf { it != FileRevision.UNKNOWN }
-                ?: runCatching { backend.stat(path)?.revision }.getOrNull()
-            if (currentRevision != null) {
-                cached(Key(sourceId, path, currentRevision))?.let { return@create it }
+            val recheckRevision = observedRevision ?: if (hasActiveSessionFor(sourceId, path)) {
+                runCatching { backend.stat(path)?.revision }.getOrNull()
+            } else {
+                null
+            }
+            if (recheckRevision != null) {
+                cached(Key(sourceId, path, recheckRevision))?.let { return@create it }
             }
 
             val opened = backend.openFile(path)
@@ -257,6 +262,15 @@ internal object NetworkZipPool {
                     existing.lastAccess = System.currentTimeMillis()
                 } ?: run {
                     retired += removeExpiredLocked()
+                    // Retire older revisions for the same path so stale sessions do not occupy pool slots.
+                    val staleIter = sessions.entries.iterator()
+                    while (staleIter.hasNext()) {
+                        val entry = staleIter.next()
+                        if (entry.key.sourceId == sourceId && entry.key.path == path && entry.key != key) {
+                            retired += entry.value
+                            staleIter.remove()
+                        }
+                    }
                     while (sessions.size >= MAX_SESSIONS) {
                         val oldest = sessions.keys.firstOrNull() ?: break
                         sessions.remove(oldest)?.let(retired::add)
@@ -267,6 +281,15 @@ internal object NetworkZipPool {
             }
             retired.forEach(NetworkZipSession::retire)
             selected
+        }
+    }
+
+    private fun hasActiveSessionFor(sourceId: String, path: String): Boolean {
+        val now = System.currentTimeMillis()
+        return synchronized(lock) {
+            sessions.entries.any { (key, session) ->
+                key.sourceId == sourceId && key.path == path && (now - session.lastAccess <= TTL_MS)
+            }
         }
     }
 

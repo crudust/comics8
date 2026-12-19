@@ -19,7 +19,23 @@ internal data class CallBudget(
     val deadlineEpochMs: Long,
     val timedOut: AtomicBoolean = AtomicBoolean(false),
 ) {
+    private var completed = false
+
     fun isTimedOut(): Boolean = timedOut.get() || System.currentTimeMillis() > deadlineEpochMs
+
+    fun interruptIfActive(targetThread: Thread) {
+        synchronized(this) {
+            if (completed) return
+            timedOut.set(true)
+            targetThread.interrupt()
+        }
+    }
+
+    fun markCompleted() {
+        synchronized(this) {
+            completed = true
+        }
+    }
 }
 
 internal object JsSandbox {

@@ -8,13 +8,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -22,9 +23,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 data class ZoomTransformState(
@@ -98,14 +106,17 @@ class ZoomableState internal constructor() {
         return changed
     }
 
-    fun panBy(deltaX: Float, deltaY: Float) {
-        if (scale <= 1.05f) return
+    fun panBy(deltaX: Float, deltaY: Float): Boolean {
+        if (scale <= 1.05f) return false
+        val prev = offset
         val maxX = (containerSize.width * (scale - 1f)) / 2f
         val maxY = (containerSize.height * (scale - 1f)) / 2f
-        offset = Offset(
+        val next = Offset(
             if (maxX <= 0f) 0f else (offset.x + deltaX).coerceIn(-maxX, maxX),
             if (maxY <= 0f) 0f else (offset.y + deltaY).coerceIn(-maxY, maxY),
         )
+        offset = next
+        return next != prev
     }
 
     fun applyPinchAndPan(zoomChange: Float, panChange: Offset) {
@@ -137,46 +148,87 @@ fun rememberZoomableState(resetKey: Any? = null): ZoomableState =
     remember(resetKey) { ZoomableState() }
 
 @Composable
+internal expect fun Modifier.platformZoomModifier(
+    zoomState: ZoomableState,
+    trackpadPinchEnabled: Boolean,
+    allowVerticalOverflowScroll: Boolean,
+    onScaleChanged: ((Float) -> Unit)?,
+): Modifier
+
+private class TapTrackingState {
+    var lastTapTime: Long = 0L
+    var lastTapPos: Offset = Offset.Zero
+    var pendingTapJob: Job? = null
+
+    fun cancelPendingTap() {
+        pendingTapJob?.cancel()
+        pendingTapJob = null
+    }
+}
+
+@Composable
 fun ZoomableBox(
     modifier: Modifier = Modifier,
     resetKey: Any? = null,
     state: ZoomableState = rememberZoomableState(resetKey),
+    trackpadPinchEnabled: Boolean = false,
+    allowVerticalOverflowScroll: Boolean = false,
     contentAlignment: Alignment = Alignment.Center,
     onTap: ((Offset, IntSize) -> Unit)? = null,
     onScaleChanged: ((Float) -> Unit)? = null,
-    content: @Composable BoxScope.(scale: Float) -> Unit,
+    content: @Composable BoxScope.() -> Unit,
 ) {
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOnScaleChanged by rememberUpdatedState(onScaleChanged)
+    val currentAllowVerticalOverflow by rememberUpdatedState(allowVerticalOverflowScroll)
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val viewConfiguration = LocalViewConfiguration.current
+    val touchSlopPx = viewConfiguration.touchSlop
+    val doubleTapSlopPx = remember(density) { with(density) { 40.dp.toPx() } }
+    val doubleTapTimeoutMs = remember(viewConfiguration) {
+        viewConfiguration.doubleTapTimeoutMillis.coerceIn(180L, 300L)
+    }
+    val tapState = remember(resetKey) { TapTrackingState() }
+
+    DisposableEffect(tapState) {
+        onDispose { tapState.cancelPendingTap() }
+    }
 
     LaunchedEffect(resetKey, state) {
+        tapState.cancelPendingTap()
         state.reset()
         currentOnScaleChanged?.invoke(1f)
     }
-
-    var lastTapTime by remember(resetKey) { mutableLongStateOf(0L) }
-    var lastTapPos by remember(resetKey) { mutableStateOf(Offset.Zero) }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .clipToBounds()
             .onSizeChanged { state.containerSize = it }
-            .pointerInput(resetKey, state) {
+            .platformZoomModifier(
+                zoomState = state,
+                trackpadPinchEnabled = trackpadPinchEnabled,
+                allowVerticalOverflowScroll = allowVerticalOverflowScroll,
+                onScaleChanged = onScaleChanged,
+            )
+            .pointerInput(resetKey, state, touchSlopPx, doubleTapSlopPx, doubleTapTimeoutMs) {
                 awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitFirstDown(pass = PointerEventPass.Initial, requireUnconsumed = false)
                     val downTime = System.currentTimeMillis()
                     val downPos = down.position
                     var isTap = true
                     var isMultiTouch = false
                     var totalDragX = 0f
                     var totalDragY = 0f
+                    var consumedByChild = false
 
                     do {
-                        val event = awaitPointerEvent()
+                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
                         if (event.changes.size > 1) {
                             isMultiTouch = true
                             isTap = false
+                            tapState.cancelPendingTap()
                         }
 
                         val zoomChange = event.calculateZoom()
@@ -184,31 +236,58 @@ fun ZoomableBox(
                         totalDragX += panChange.x
                         totalDragY += panChange.y
 
-                        if (abs(totalDragX) > 8f || abs(totalDragY) > 8f || zoomChange != 1f) {
+                        if (abs(totalDragX) > touchSlopPx || abs(totalDragY) > touchSlopPx || zoomChange != 1f) {
                             isTap = false
+                            tapState.cancelPendingTap()
                         }
 
-                        if (zoomChange != 1f || (state.scale > 1.05f && !isTap)) {
+                        val isZoomGesture = zoomChange != 1f || isMultiTouch
+                        val isZoomedPan = state.scale > 1.05f && !isTap
+                        if (isZoomGesture || isZoomedPan) {
+                            val prevOffset = state.offset
                             state.applyPinchAndPan(zoomChange, panChange)
                             currentOnScaleChanged?.invoke(state.scale)
-                            event.changes.forEach { it.consume() }
+                            val offsetChanged = state.offset != prevOffset
+                            val shouldConsume = isZoomGesture ||
+                                !currentAllowVerticalOverflow ||
+                                offsetChanged ||
+                                abs(panChange.x) >= abs(panChange.y)
+                            if (shouldConsume) {
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
+
+                        if (event.changes.none { it.pressed }) {
+                            val finalEvent = awaitPointerEvent(pass = PointerEventPass.Final)
+                            consumedByChild = finalEvent.changes.any { it.isConsumed }
                         }
                     } while (event.changes.any { it.pressed })
 
                     val duration = System.currentTimeMillis() - downTime
-                    if (isTap && !isMultiTouch && duration < 500) {
+                    if (isTap && !isMultiTouch && !consumedByChild && duration < 500L) {
                         val now = System.currentTimeMillis()
-                        val isDoubleTap = (now - lastTapTime < 350L) &&
-                            (abs(downPos.x - lastTapPos.x) < 40f && abs(downPos.y - lastTapPos.y) < 40f)
+                        val isDoubleTap = (now - tapState.lastTapTime < doubleTapTimeoutMs) &&
+                            (abs(downPos.x - tapState.lastTapPos.x) < doubleTapSlopPx &&
+                                abs(downPos.y - tapState.lastTapPos.y) < doubleTapSlopPx)
 
                         if (isDoubleTap) {
-                            lastTapTime = 0L
+                            tapState.cancelPendingTap()
+                            tapState.lastTapTime = 0L
                             state.toggleDoubleTapZoom(downPos)
                             currentOnScaleChanged?.invoke(state.scale)
                         } else {
-                            lastTapTime = now
-                            lastTapPos = downPos
-                            currentOnTap?.invoke(downPos, state.containerSize)
+                            tapState.lastTapTime = now
+                            tapState.lastTapPos = downPos
+                            tapState.cancelPendingTap()
+                            if (currentOnTap != null) {
+                                val tapPos = downPos
+                                val containerSz = state.containerSize
+                                tapState.pendingTapJob = scope.launch {
+                                    delay(doubleTapTimeoutMs)
+                                    tapState.pendingTapJob = null
+                                    currentOnTap?.invoke(tapPos, containerSz)
+                                }
+                            }
                         }
                     }
                 }
@@ -227,7 +306,7 @@ fun ZoomableBox(
                 },
             contentAlignment = contentAlignment,
         ) {
-            content(state.scale)
+            content()
         }
     }
 }

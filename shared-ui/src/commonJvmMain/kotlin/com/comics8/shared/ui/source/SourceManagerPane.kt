@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key as composeKey
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -77,6 +78,7 @@ import kotlin.math.roundToInt
 fun SourceManagerPane(
     state: AppUiState,
     controller: SharedAppController,
+    onImportJs: () -> Unit,
     onPickLocalFolder: () -> Unit,
     onRemoveLocalFolder: (String) -> Unit,
     libraryRootLabel: (String) -> String = { it },
@@ -109,10 +111,13 @@ fun SourceManagerPane(
     }
 
     val sources = state.installedSources
-    val storageSources = sources.filter { it.resolveSourceType().isStorage }
-    val localSource = storageSources.firstOrNull { it.id == WorkId.LOCAL_SOURCE || it.resolveSourceType() == SourceType.LOCAL }
-    val networkStorageSources = storageSources.filterNot { it == localSource }
-    val onlineSources = sources.filterNot { it.resolveSourceType().isStorage }
+    val (localSource, networkStorageSources, onlineSources) = remember(sources) {
+        val storage = sources.filter { it.resolveSourceType().isStorage }
+        val local = storage.firstOrNull { it.id == WorkId.LOCAL_SOURCE || it.resolveSourceType() == SourceType.LOCAL }
+        val networkStorage = storage.filterNot { it == local }
+        val online = sources.filterNot { it.resolveSourceType().isStorage }
+        Triple(local, networkStorage, online)
+    }
 
     AppSubScreenScaffold(
         title = strings.navSourceManager,
@@ -211,7 +216,7 @@ fun SourceManagerPane(
                         actionText = strings.actionAddJsSource,
                         onAction = {
                             showAddOptions = false
-                            controller.openAddSourceSheet()
+                            onImportJs()
                         },
                     )
                 }
@@ -257,7 +262,7 @@ fun SourceManagerPane(
             },
             onAddJs = {
                 showAddOptions = false
-                controller.openAddSourceSheet()
+                onImportJs()
             },
         )
     }
@@ -287,6 +292,7 @@ private fun <T : Any> ReorderableItemColumn(
         currentDragged
     }
 
+    val latestItems by rememberUpdatedState(items)
     val latestOnReorder by rememberUpdatedState(onReorder)
 
     Column(
@@ -294,72 +300,77 @@ private fun <T : Any> ReorderableItemColumn(
         modifier = modifier.fillMaxWidth(),
     ) {
         items.forEachIndexed { index, item ->
-            val isDragging = index == currentDragged
+            val itemKey = key(item)
+            composeKey(itemKey) {
+                val isDragging = index == currentDragged
+                val latestIndex by rememberUpdatedState(index)
 
-            val visualOffset by animateFloatAsState(
-                targetValue = when {
-                    currentDragged == null -> 0f
-                    isDragging -> dragOffsetY
-                    targetIndex != null && currentDragged < targetIndex && index in (currentDragged + 1)..targetIndex -> -totalItemHeight
-                    targetIndex != null && currentDragged > targetIndex && index in targetIndex until currentDragged -> totalItemHeight
-                    else -> 0f
-                },
-                animationSpec = if (isDragging) spring(stiffness = Spring.StiffnessHigh) else spring(stiffness = Spring.StiffnessMediumLow),
-                label = "dnd_offset_$index",
-            )
-
-            val zIndex = if (isDragging) 10f else 1f
-
-            val dragHandleModifier = Modifier.pointerInput(key(item)) {
-                detectDragGestures(
-                    onDragStart = {
-                        draggedIndex = index
-                        dragOffsetY = 0f
+                val visualOffset by animateFloatAsState(
+                    targetValue = when {
+                        currentDragged == null -> 0f
+                        isDragging -> dragOffsetY
+                        targetIndex != null && currentDragged < targetIndex && index in (currentDragged + 1)..targetIndex -> -totalItemHeight
+                        targetIndex != null && currentDragged > targetIndex && index in targetIndex until currentDragged -> totalItemHeight
+                        else -> 0f
                     },
-                    onDrag = { change, dragAmount ->
-                        change.consume()
-                        dragOffsetY += dragAmount.y
-                    },
-                    onDragEnd = {
-                        val from = draggedIndex
-                        val offset = dragOffsetY
-                        val height = if (itemHeightPx > 0f) itemHeightPx + spacingPx else (68f * density.density)
-                        draggedIndex = null
-                        dragOffsetY = 0f
-                        if (from != null && height > 0f) {
-                            val delta = (offset / height).roundToInt()
-                            val to = (from + delta).coerceIn(0, items.lastIndex)
-                            if (from != to) {
-                                latestOnReorder(from, to)
+                    animationSpec = if (isDragging) spring(stiffness = Spring.StiffnessHigh) else spring(stiffness = Spring.StiffnessMediumLow),
+                    label = "dnd_offset_$itemKey",
+                )
+
+                val zIndex = if (isDragging) 10f else 1f
+
+                val dragHandleModifier = Modifier.pointerInput(itemKey) {
+                    detectDragGestures(
+                        onDragStart = {
+                            draggedIndex = latestIndex
+                            dragOffsetY = 0f
+                        },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            dragOffsetY += dragAmount.y
+                        },
+                        onDragEnd = {
+                            val from = draggedIndex
+                            val offset = dragOffsetY
+                            val height = if (itemHeightPx > 0f) itemHeightPx + spacingPx else (68f * density.density)
+                            val lastIdx = latestItems.lastIndex
+                            draggedIndex = null
+                            dragOffsetY = 0f
+                            if (from != null && height > 0f && lastIdx >= 0) {
+                                val delta = (offset / height).roundToInt()
+                                val to = (from + delta).coerceIn(0, lastIdx)
+                                if (from != to) {
+                                    latestOnReorder(from, to)
+                                }
+                            }
+                        },
+                        onDragCancel = {
+                            draggedIndex = null
+                            dragOffsetY = 0f
+                        },
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .zIndex(zIndex)
+                        .graphicsLayer {
+                            translationY = visualOffset
+                            if (isDragging) {
+                                shadowElevation = 8.dp.toPx()
+                                shape = RoundedCornerShape(12.dp)
+                                clip = false
                             }
                         }
-                    },
-                    onDragCancel = {
-                        draggedIndex = null
-                        dragOffsetY = 0f
-                    },
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .zIndex(zIndex)
-                    .graphicsLayer {
-                        translationY = visualOffset
-                        if (isDragging) {
-                            shadowElevation = 8.dp.toPx()
-                            shape = RoundedCornerShape(12.dp)
-                            clip = false
-                        }
-                    }
-                    .onGloballyPositioned { coords ->
-                        if (!isDragging && coords.size.height > 0) {
-                            itemHeightPx = coords.size.height.toFloat()
-                        }
-                    },
-            ) {
-                itemContent(item, dragHandleModifier, isDragging)
+                        .onGloballyPositioned { coords ->
+                            if (!isDragging && coords.size.height > 0) {
+                                itemHeightPx = coords.size.height.toFloat()
+                            }
+                        },
+                ) {
+                    itemContent(item, dragHandleModifier, isDragging)
+                }
             }
         }
     }

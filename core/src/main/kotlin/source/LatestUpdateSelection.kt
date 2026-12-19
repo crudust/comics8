@@ -17,7 +17,7 @@ object LatestUpdateSelection {
             NotificationMode.LATEST_INTERSECTION -> {
                 val page = latestItems ?: return emptyList()
                 val keys = favorites.map { it.workId().storageKey() }.toSet()
-                page.filter { it.workId().storageKey() in keys }
+                intersection(page, keys)
             }
             NotificationMode.PER_FAVORITE -> source.notificationCandidates(favorites)
         }

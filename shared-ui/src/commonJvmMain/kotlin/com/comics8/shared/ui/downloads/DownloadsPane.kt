@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,6 +26,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,6 +61,7 @@ fun DownloadsPane(
     state: AppUiState,
     controller: SharedAppController,
     modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
     onImportJs: (() -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
@@ -87,9 +93,13 @@ fun DownloadsPane(
                 )
             }
             else -> {
-                val listState = rememberLazyListState()
+                val distinctDownloads = remember(state.downloadSummaries) {
+                    state.downloadSummaries.distinctBy { it.workId().storageKey() }
+                }
+                var lastSeenTrigger by remember { mutableIntStateOf(state.scrollToTopTrigger) }
                 LaunchedEffect(state.scrollToTopTrigger) {
-                    if (state.scrollToTopTrigger > 0) {
+                    if (state.scrollToTopTrigger > lastSeenTrigger) {
+                        lastSeenTrigger = state.scrollToTopTrigger
                         listState.scrollToItem(0)
                     }
                 }
@@ -99,7 +109,7 @@ fun DownloadsPane(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f),
                 ) {
-                    items(state.downloadSummaries.distinctBy { it.workId().storageKey() }, key = { it.workId().storageKey() }) { item ->
+                    items(distinctDownloads, key = { it.workId().storageKey() }) { item ->
                         DownloadedItemCard(
                             item = item,
                             onOpenSeries = {

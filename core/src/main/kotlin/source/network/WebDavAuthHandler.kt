@@ -1,5 +1,6 @@
 package com.comics8.core.source.network
 
+import com.comics8.core.util.toHexLower
 import okhttp3.Authenticator
 import okhttp3.Credentials
 import okhttp3.HttpUrl
@@ -26,6 +27,7 @@ internal class WebDavAuthHandler(
 
     private val lock = Any()
     @Volatile private var cachedDigest: DigestChallenge? = null
+    @Volatile private var basicConfirmed: Boolean = false
     private val ncCounter = AtomicInteger(0)
 
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -72,6 +74,7 @@ internal class WebDavAuthHandler(
             if (previousAuth != null && previousAuth.startsWith("Basic ", ignoreCase = true)) {
                 return null
             }
+            basicConfirmed = true
             val basicAuth = Credentials.basic(config.username, config.password, StandardCharsets.UTF_8)
             return response.request.newBuilder()
                 .header("Authorization", basicAuth)
@@ -92,11 +95,15 @@ internal class WebDavAuthHandler(
             request.newBuilder()
                 .header("Authorization", digestAuth)
                 .build()
-        } else {
+        } else if (request.isHttps || basicConfirmed) {
             val basicAuth = Credentials.basic(config.username, config.password, StandardCharsets.UTF_8)
             request.newBuilder()
                 .header("Authorization", basicAuth)
                 .build()
+        } else {
+            // Plain HTTP: wait for a 401 challenge before sending Basic credentials so Digest-only
+            // servers never receive cleartext Base64 credentials on the initial request.
+            request
         }
     }
 
@@ -172,9 +179,8 @@ internal class WebDavAuthHandler(
         val trimmed = header.trim()
         if (!trimmed.startsWith("Digest", ignoreCase = true)) return null
         val paramsPart = trimmed.substring(6).trim()
-        val regex = Regex("""([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|([^, \t\r\n]+))""")
         val params = mutableMapOf<String, String>()
-        for (match in regex.findAll(paramsPart)) {
+        for (match in DIGEST_PARAM_REGEX.findAll(paramsPart)) {
             val key = match.groupValues[1].lowercase()
             val value = match.groupValues[2].ifEmpty { match.groupValues[3] }
             params[key] = value
@@ -196,7 +202,7 @@ internal class WebDavAuthHandler(
             else -> "MD5"
         }
         val digest = MessageDigest.getInstance(algoName).digest(data.toByteArray(StandardCharsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it) }
+        return digest.toHexLower()
     }
 
     private fun responseCount(response: Response): Int {
@@ -207,5 +213,9 @@ internal class WebDavAuthHandler(
             prior = prior.priorResponse
         }
         return result
+    }
+
+    companion object {
+        private val DIGEST_PARAM_REGEX = Regex("""([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|([^, \t\r\n]+))""")
     }
 }

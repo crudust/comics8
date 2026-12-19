@@ -73,6 +73,36 @@ class RarArchiveTest {
         }
     }
 
+    @Test
+    fun drainsLargeStderrConcurrentlyWithoutDeadlocking() {
+        val noisyBsdtar = createFakeBsdtar(
+            """
+            #!/bin/sh
+            i=0
+            while [ "${'$'}i" -lt 2048 ]; do
+              printf 'warning-line-012345678901234567890123456789012345678901234567890123456789\n' >&2
+              i=${'$'}((i + 1))
+            done
+            if [ "${'$'}1" = "-tf" ]; then
+              printf '%s\n' "001.jpg"
+              exit 0
+            fi
+            if [ "${'$'}1" = "-xOf" ]; then
+              printf 'img-bytes'
+              exit 0
+            fi
+            exit 1
+            """.trimIndent(),
+        )
+        val rar = tempFolder.newFile("noisy.rar")
+
+        RarArchive(rar, bsdtarBin = noisyBsdtar.path).use { archive ->
+            assertThat(archive.imageEntries()).containsExactly("001.jpg")
+            val content = archive.open("001.jpg").use { it.readBytes().decodeToString() }
+            assertThat(content).isEqualTo("img-bytes")
+        }
+    }
+
     private fun createFakeBsdtar(script: String): File {
         val file = tempFolder.newFile("fake-bsdtar.sh")
         file.writeText(script)

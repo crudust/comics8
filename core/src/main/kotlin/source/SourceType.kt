@@ -1,17 +1,15 @@
 package com.comics8.core.source
 
-import com.comics8.core.source.js.JsComicSource
 import com.comics8.core.source.network.NetworkLibrarySource
 import com.comics8.core.source.network.NetworkProtocol
 
 enum class SourceType(
-    val label: String,
     val isStorage: Boolean,
 ) {
-    LOCAL("로컬 저장소", isStorage = true),
-    SMB("SMB 네트워크 드라이브", isStorage = true),
-    WEBDAV("WebDAV 클라우드", isStorage = true),
-    JS("JS 확장 스크립트", isStorage = false),
+    LOCAL(isStorage = true),
+    SMB(isStorage = true),
+    WEBDAV(isStorage = true),
+    JS(isStorage = false),
 }
 
 fun ComicSource.resolveSourceType(): SourceType {

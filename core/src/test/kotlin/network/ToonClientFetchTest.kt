@@ -13,7 +13,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertThrows
 import org.junit.Test
+import kotlin.io.path.createTempDirectory
 
 class ToonClientFetchTest {
     @Test
@@ -164,6 +166,119 @@ class ToonClientFetchTest {
         urls.clear()
         client.fetch(PROXY_TARGET)
         assertThat(urls.count { it.contains("/proxy") }).isEqualTo(1)
+    }
+
+    @Test
+    fun upstream403And404DoNotTripProxyCircuitBreaker() {
+        val urls = mutableListOf<String>()
+        var proxyCode = 403
+        val http = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val url = chain.request().url.toString()
+                urls += url
+                val code = if (url.contains("/proxy?url=")) proxyCode else 200
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message("x")
+                    .body("ok".toByteArray().toResponseBody("text/plain".toMediaType()))
+                    .build()
+            }
+            .build()
+        val client = ToonClient(
+            client = http,
+            proxyBaseUrl = "https://example.test/proxy",
+            isProxyEnabled = true,
+            sources = testLocator(),
+        )
+        // 4 upstream 403s must not disable the server proxy circuit breaker.
+        repeat(4) { client.fetch(PROXY_TARGET) }
+        assertThat(urls.count { it.contains("/proxy") }).isEqualTo(4)
+
+        // Upstream 404 returns 404 directly from proxy without falling back to direct or tripping breaker.
+        urls.clear()
+        proxyCode = 404
+        val notFound = client.fetch(
+            FetchSpec(PROXY_TARGET, RequestPolicy(userAgent = ToonClient.USER_AGENT)),
+        )
+        assertThat(notFound.code).isEqualTo(404)
+        assertThat(urls).hasSize(1)
+        assertThat(urls.single()).contains("/proxy?url=")
+    }
+
+    @Test
+    fun fetchBytesUsesComicImageInterceptorAndSkipsHttpCache() {
+        val cacheDir = createTempDirectory("toon-img-cache").toFile()
+        try {
+            val requested = mutableListOf<String>()
+            val primary = "https://pl3040.com/page1.jpg"
+            val fallback = "https://pl4050.com/page1.jpg"
+            val registry = SourceRegistry(
+                listOf(
+                    StubComicSource(
+                        id = "eleven",
+                        ownedHost = hostSuffixes("pl3040.com", "pl4050.com"),
+                        fallbacks = { url -> if (url == primary) listOf(fallback) else emptyList() },
+                    ),
+                ),
+            )
+            val baseClient = ToonClient.defaultClient(cacheDirectory = cacheDir)
+                .newBuilder()
+                .addInterceptor { chain ->
+                    val url = chain.request().url.toString()
+                    requested += url
+                    if (url == primary) {
+                        Response.Builder()
+                            .request(chain.request())
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .header("Content-Type", "text/html; charset=utf-8")
+                            .body("<html>error</html>".toResponseBody("text/html".toMediaType()))
+                            .build()
+                    } else {
+                        Response.Builder()
+                            .request(chain.request())
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .header("Content-Type", "image/jpeg")
+                            .header("Cache-Control", "public, max-age=3600")
+                            .body("jpeg-bytes".toResponseBody("image/jpeg".toMediaType()))
+                            .build()
+                    }
+                }
+                .build()
+            val client = ToonClient(baseClient, isProxyEnabled = false, sources = SourceLocator { registry })
+            val bytes = client.fetchBytes(primary)
+            assertThat(bytes.decodeToString()).isEqualTo("jpeg-bytes")
+            assertThat(requested).containsExactly(primary, fallback).inOrder()
+            assertThat(baseClient.cache!!.writeSuccessCount()).isEqualTo(0)
+        } finally {
+            cacheDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun fetchBytesRejectsHtmlErrorWhenNoFallbackRecovers() {
+        val url = "https://pl3040.com/bad.jpg"
+        val http = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "text/html")
+                    .body("<html>blocked</html>".toResponseBody("text/html".toMediaType()))
+                    .build()
+            }
+            .build()
+        val client = ToonClient(http, isProxyEnabled = false, sources = testLocator())
+        assertThrows(IllegalStateException::class.java) {
+            client.fetchBytes(url)
+        }
     }
 
     private fun failingProxyClient(urls: MutableList<String>): ToonClient {

@@ -12,15 +12,39 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+kotlin {
+    jvmToolchain(17)
+}
+
+val desktopTargetOs = providers.gradleProperty("comics8.targetOs").orNull?.trim()?.lowercase().orEmpty()
+val isMacOsHost = providers.systemProperty("os.name").orNull.orEmpty().lowercase().contains("mac")
+
 dependencies {
     implementation(project(":core"))
     implementation(project(":shared-db"))
     implementation(project(":shared-ui"))
 
-    implementation(compose.desktop.currentOs)
-    runtimeOnly(libs.skiko.windows.x64)
-    runtimeOnly(libs.skiko.macos.x64)
-    runtimeOnly(libs.skiko.macos.arm64)
+    when (desktopTargetOs) {
+        "" -> implementation(compose.desktop.currentOs)
+        "windows-x64" -> {
+            implementation(compose.desktop.common)
+            runtimeOnly(libs.skiko.windows.x64)
+        }
+        "macos-arm64" -> {
+            implementation(compose.desktop.common)
+            runtimeOnly(libs.skiko.macos.arm64)
+        }
+        "macos-x64" -> {
+            implementation(compose.desktop.common)
+            runtimeOnly(libs.skiko.macos.x64)
+        }
+        "linux-x64" -> implementation(compose.desktop.linux_x64)
+        "linux-arm64" -> implementation(compose.desktop.linux_arm64)
+        else -> error(
+            "Unsupported comics8.targetOs='$desktopTargetOs'. " +
+                "Expected one of: windows-x64, macos-arm64, macos-x64, linux-x64, linux-arm64"
+        )
+    }
     // Explicit coordinates instead of the deprecated Compose Multiplatform `compose.material3` /
     // `compose.materialIconsExtended` accessors. We ship `material-icons-core` plus the exact
     // subset of extended icons in `shared-ui` (`ComicsExtendedIcons.kt`) to avoid bundling the
@@ -52,7 +76,7 @@ compose.desktop {
             "-XX:CICompilerCount=2",
             "-Dskiko.gpu.resourceCacheLimit=32M",
         )
-        if (System.getProperty("os.name").orEmpty().lowercase().contains("mac")) {
+        if (isMacOsHost) {
             jvmArgs += "--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED"
         }
         nativeDistributions {
@@ -65,7 +89,7 @@ compose.desktop {
                 "jdk.unsupported",
             )
             packageName = "Comics8"
-            packageVersion = "1.2.72"
+            packageVersion = "1.2.73"
             description = "Comics8 Monitor Desktop"
             macOS {
                 bundleID = "com.comics8.desktop"
@@ -268,7 +292,7 @@ tasks.withType<org.gradle.jvm.tasks.Jar>().configureEach {
     exclude("META-INF/SIG-*")
 }
 
-if (System.getProperty("os.name").orEmpty().lowercase().contains("mac")) {
+if (isMacOsHost) {
     tasks.withType<Test>().configureEach {
         jvmArgs("--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED")
     }
@@ -288,17 +312,23 @@ val packageWindowsPortable = tasks.register<Zip>("packageWindowsZip") {
         include("Comics8.exe")
     }
 
-    // Comics8.jar placed inside app/ subfolder
-    into("app") {
-        from({
-            tasks.named<org.gradle.jvm.tasks.Jar>("packageUberJarForCurrentOS").get().archiveFile
-        }) {
-            rename { "Comics8.jar" }
-        }
-    }
-
     // Bundled JRE runtime inside runtime/ subfolder
     from(layout.buildDirectory.dir("windows-runtime")) {
         include("runtime/**")
+    }
+}
+
+// ComposePlugin registers `packageUberJarForCurrentOS` in its own afterEvaluate callback.
+// Wire its output Provider here (avoiding runtime `tasks.named().get()` for configuration-cache compatibility).
+afterEvaluate {
+    val uberJarArchive = tasks
+        .named<org.gradle.jvm.tasks.Jar>("packageUberJarForCurrentOS")
+        .flatMap { it.archiveFile }
+    packageWindowsPortable.configure {
+        into("app") {
+            from(uberJarArchive) {
+                rename { "Comics8.jar" }
+            }
+        }
     }
 }

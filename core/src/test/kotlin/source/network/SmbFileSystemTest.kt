@@ -68,6 +68,49 @@ class SmbFileSystemTest {
         assertThat(error.message).contains("닫혔습니다")
     }
 
+    @Test
+    fun smbChannelCloseIsIdempotentAndDoesNotDoubleDecrementActiveChannels() {
+        var closeCallbacks = 0
+        var fileCloses = 0
+        val lifecycle = SmbFileSystem.HandleLifecycle(
+            isConnected = { true },
+            onClose = { closeCallbacks++ },
+        )
+
+        assertThat(lifecycle.retainChannel()).isTrue()
+        assertThat(lifecycle.retainChannel()).isTrue()
+        assertThat(lifecycle.activeCount()).isEqualTo(2)
+
+        val channelA = SmbFileSystem.GuardedSmbChannel(
+            releaseHandle = lifecycle::releaseChannel,
+            closeFile = { fileCloses++ },
+            length = 4L,
+            readRange = { _, _ -> byteArrayOf(1, 2, 3, 4) },
+        )
+        val channelB = SmbFileSystem.GuardedSmbChannel(
+            releaseHandle = lifecycle::releaseChannel,
+            closeFile = { fileCloses++ },
+            length = 4L,
+            readRange = { _, _ -> byteArrayOf(1, 2, 3, 4) },
+        )
+
+        // Retiring while sibling channels are open must wait until both close.
+        lifecycle.retire()
+        assertThat(closeCallbacks).isEqualTo(0)
+
+        // Closing channelA twice must decrement activeCount only once (2 -> 1), not close sibling channelB's handle.
+        channelA.close()
+        channelA.close()
+        assertThat(fileCloses).isEqualTo(1)
+        assertThat(lifecycle.activeCount()).isEqualTo(1)
+        assertThat(closeCallbacks).isEqualTo(0)
+
+        channelB.close()
+        assertThat(fileCloses).isEqualTo(2)
+        assertThat(lifecycle.activeCount()).isEqualTo(0)
+        assertThat(closeCallbacks).isEqualTo(1)
+    }
+
     /** 재연결 시도가 실제 서버에 닿지 않도록 기본 포트(445)가 아닌 닫힌 포트를 쓴다. */
     private fun testConfig() = NetworkSourceConfig(
         id = "network-smb-test",

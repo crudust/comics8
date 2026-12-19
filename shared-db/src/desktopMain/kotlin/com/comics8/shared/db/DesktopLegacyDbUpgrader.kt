@@ -10,7 +10,7 @@ import java.nio.file.StandardCopyOption
 
 /**
  * One-time normalizer that upgrades a legacy Desktop JDBC SQLite database (`PRAGMA user_version = 1`
- * without `room_master_table`) into the Room v15 schema before Room opens it.
+ * without `room_master_table`) into the Room v16 schema before Room opens it.
  */
 object DesktopLegacyDbUpgrader {
     private val APP_TABLES = setOf(
@@ -53,7 +53,7 @@ object DesktopLegacyDbUpgrader {
             conn.execSQL("BEGIN IMMEDIATE")
             try {
                 upgradeAllTables(conn)
-                conn.execSQL("PRAGMA user_version = 15")
+                conn.execSQL("PRAGMA user_version = 16")
                 conn.execSQL("COMMIT")
             } catch (t: Throwable) {
                 runCatching { conn.execSQL("ROLLBACK") }
@@ -118,6 +118,9 @@ object DesktopLegacyDbUpgrader {
             conn.execSQL("DROP TABLE seen_toons")
         }
         conn.execSQL("ALTER TABLE seen_toons_room RENAME TO seen_toons")
+        conn.execSQL(
+            "UPDATE seen_toons SET notifiedKey = '${WorkId.DEFAULT_SOURCE}:' || notifiedKey WHERE notifiedKey != '' AND notifiedKey NOT LIKE '%:%'",
+        )
         conn.execSQL("CREATE INDEX IF NOT EXISTS index_seen_toons_toonId ON seen_toons(toonId)")
     }
 
@@ -211,6 +214,7 @@ object DesktopLegacyDbUpgrader {
         }
         conn.execSQL("ALTER TABLE reader_settings_room RENAME TO reader_settings")
         conn.execSQL("CREATE INDEX IF NOT EXISTS index_reader_settings_updatedAt ON reader_settings(updatedAt)")
+        conn.execSQL("CREATE INDEX IF NOT EXISTS index_reader_settings_toonId ON reader_settings(toonId)")
     }
 
     private fun upgradeReadEpisodes(conn: SQLiteConnection) {
@@ -313,6 +317,9 @@ object DesktopLegacyDbUpgrader {
         conn.execSQL("ALTER TABLE read_history_room RENAME TO read_history")
         conn.execSQL("CREATE INDEX IF NOT EXISTS index_read_history_lastReadAt ON read_history(lastReadAt)")
         conn.execSQL("CREATE INDEX IF NOT EXISTS index_read_history_toonId ON read_history(toonId)")
+        conn.execSQL(
+            "CREATE INDEX IF NOT EXISTS index_read_history_sourceId_lastReadAt ON read_history(sourceId, lastReadAt)",
+        )
     }
 
     private fun upgradeTombstones(conn: SQLiteConnection) {
@@ -333,7 +340,10 @@ object DesktopLegacyDbUpgrader {
                 INSERT OR REPLACE INTO tombstones_room (entityType, entityId, deletedAt)
                 SELECT
                     entityType,
-                    entityId,
+                    CASE
+                        WHEN entityId NOT LIKE '%:%' THEN '${WorkId.DEFAULT_SOURCE}:' || entityId
+                        ELSE entityId
+                    END,
                     ${longColOrZero(cols, "deletedAt")}
                 FROM tombstones
                 WHERE entityType IS NOT NULL AND entityType != ''
@@ -401,6 +411,9 @@ object DesktopLegacyDbUpgrader {
         conn.execSQL("ALTER TABLE downloaded_episodes_room RENAME TO downloaded_episodes")
         conn.execSQL("CREATE INDEX IF NOT EXISTS index_downloaded_episodes_toonId ON downloaded_episodes(toonId)")
         conn.execSQL("CREATE INDEX IF NOT EXISTS index_downloaded_episodes_downloadedAt ON downloaded_episodes(downloadedAt)")
+        conn.execSQL(
+            "CREATE INDEX IF NOT EXISTS index_downloaded_episodes_sourceId_downloadedAt ON downloaded_episodes(sourceId, downloadedAt)",
+        )
     }
 
     private fun upgradeToonCatalog(conn: SQLiteConnection) {

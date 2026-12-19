@@ -1,14 +1,10 @@
-package com.comics8.desktop.ui.components
+package com.comics8.shared.ui.components
 
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -17,29 +13,28 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
-import androidx.compose.ui.unit.IntSize
-import com.comics8.shared.ui.components.ZoomableBox as SharedZoomableBox
-import com.comics8.shared.ui.components.rememberZoomableState
+import kotlin.math.abs
+
+private class PointerPosHolder {
+    var value: Offset? = null
+}
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun ZoomableBox(
-    modifier: Modifier = Modifier,
-    resetKey: Any? = null,
-    trackpadPinchEnabled: Boolean = false,
-    contentAlignment: Alignment = Alignment.Center,
-    onTap: ((Offset, IntSize) -> Unit)? = null,
-    onScaleChanged: ((Float) -> Unit)? = null,
-    content: @Composable BoxScope.(scale: Float) -> Unit,
-) {
-    val zoomState = rememberZoomableState(resetKey)
-    var lastPointerPos by remember { mutableStateOf<Offset?>(null) }
+internal actual fun Modifier.platformZoomModifier(
+    zoomState: ZoomableState,
+    trackpadPinchEnabled: Boolean,
+    allowVerticalOverflowScroll: Boolean,
+    onScaleChanged: ((Float) -> Unit)?,
+): Modifier {
+    val lastPointerPos = remember { PointerPosHolder() }
     val currentOnScaleChanged by rememberUpdatedState(onScaleChanged)
+    val currentAllowVerticalOverflow by rememberUpdatedState(allowVerticalOverflowScroll)
     val pinchDispatcher = LocalTrackpadPinchDispatcher.current
 
     val pinchHandler = rememberUpdatedState<(Double) -> Boolean> { magnificationDelta ->
         val zoomFactor = (1.0 + magnificationDelta).toFloat().coerceIn(0.5f, 2.0f)
-        if (zoomState.zoomBy(zoomFactor, focalPoint = lastPointerPos)) {
+        if (zoomState.zoomBy(zoomFactor, focalPoint = lastPointerPos.value)) {
             currentOnScaleChanged?.invoke(zoomState.scale)
         }
         true
@@ -57,25 +52,27 @@ fun ZoomableBox(
         }
     }
 
-    val desktopPointerModifier = Modifier
+    return this
         .onPointerEvent(PointerEventType.Enter, PointerEventPass.Initial) { event ->
-            lastPointerPos = event.changes.firstOrNull()?.position
+            lastPointerPos.value = event.changes.firstOrNull()?.position
         }
         .onPointerEvent(PointerEventType.Move, PointerEventPass.Initial) { event ->
-            lastPointerPos = event.changes.firstOrNull()?.position
+            lastPointerPos.value = event.changes.firstOrNull()?.position
         }
         .onPointerEvent(PointerEventType.Exit, PointerEventPass.Initial) {
-            lastPointerPos = null
+            lastPointerPos.value = null
         }
-        .onPointerEvent(PointerEventType.Scroll) { event ->
+        // Intercept zoom and zoomed pan on Initial pass so inner scrollables (e.g. webtoon LazyColumn)
+        // never double-scroll while Ctrl/Meta+scrolling or panning a zoomed viewport.
+        .onPointerEvent(PointerEventType.Scroll, PointerEventPass.Initial) { event ->
             val isZoomModifier = event.keyboardModifiers.isCtrlPressed || event.keyboardModifiers.isMetaPressed
             if (isZoomModifier) {
                 val scrollDelta = event.changes.sumOf { it.scrollDelta.y.toDouble() }.toFloat()
                 if (scrollDelta != 0f) {
-                    val zoomFactor = if (scrollDelta < 0) 1.15f else 0.85f
+                    val zoomFactor = if (scrollDelta < 0f) 1.15f else 0.85f
                     zoomState.zoomBy(
                         zoomFactor = zoomFactor,
-                        focalPoint = event.changes.firstOrNull()?.position ?: lastPointerPos,
+                        focalPoint = event.changes.firstOrNull()?.position ?: lastPointerPos.value,
                     )
                     currentOnScaleChanged?.invoke(zoomState.scale)
                     event.changes.forEach { it.consume() }
@@ -83,18 +80,11 @@ fun ZoomableBox(
             } else if (zoomState.scale > 1.05f) {
                 val deltaX = event.changes.sumOf { it.scrollDelta.x.toDouble() }.toFloat() * -24f
                 val deltaY = event.changes.sumOf { it.scrollDelta.y.toDouble() }.toFloat() * -24f
-                zoomState.panBy(deltaX, deltaY)
-                event.changes.forEach { it.consume() }
+                val moved = zoomState.panBy(deltaX, deltaY)
+                val shouldConsume = !currentAllowVerticalOverflow || moved || abs(deltaX) >= abs(deltaY)
+                if (shouldConsume) {
+                    event.changes.forEach { it.consume() }
+                }
             }
         }
-
-    SharedZoomableBox(
-        modifier = modifier.then(desktopPointerModifier),
-        resetKey = resetKey,
-        state = zoomState,
-        contentAlignment = contentAlignment,
-        onTap = onTap,
-        onScaleChanged = onScaleChanged,
-        content = content,
-    )
 }

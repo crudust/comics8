@@ -16,9 +16,11 @@ internal class HostObject(
         prototype = getObjectPrototype(scope)
         defineProperty("apiLevel", api.apiLevel, READONLY or PERMANENT)
 
+        val prototypes = HostPrototypes(scope)
+
         // Network & Serialization
-        defineHostFn("fetch", 1) { cx, callScope, args ->
-            wrapResult(cx, callScope, api.fetch(parseFetchSpec(JsValues.arg(args, 0))))
+        defineHostFn("fetch", 1) { _, _, args ->
+            prototypes.wrapResult(api.fetch(parseFetchSpec(JsValues.arg(args, 0))))
         }
         defineHostFn("fetchText", 1) { _, _, args ->
             api.fetchText(parseFetchSpec(JsValues.arg(args, 0)))
@@ -34,7 +36,7 @@ internal class HostObject(
                 HostApiV1Impl.FETCH_CONCURRENCY
             }
             val results = api.fetchAll(specs, concurrency)
-            cx.jsArray(callScope, results.map { wrapResult(cx, callScope, it) })
+            cx.jsArray(callScope, results.map { prototypes.wrapResult(it) })
         }
         defineHostFn("isAccessible", 1) { _, _, args ->
             api.isAccessible(Context.toString(JsValues.arg(args, 0)))
@@ -63,10 +65,10 @@ internal class HostObject(
         }
 
         // Parsing & Convenience Helpers
-        defineHostFn("parseHtml", 1) { _, callScope, args ->
+        defineHostFn("parseHtml", 1) { _, _, args ->
             val text = Context.toString(JsValues.arg(args, 0))
             val baseUrl = if (args.size >= 2 && !JsValues.isNullish(args[1])) Context.toString(args[1]) else null
-            JsHtmlDocView(api.parseHtml(text, baseUrl)).also { it.attach(callScope) }
+            prototypes.wrapDoc(api.parseHtml(text, baseUrl))
         }
         defineHostFn("absUrl", 1) { _, _, args ->
             val url = Context.toString(JsValues.arg(args, 0))
@@ -167,107 +169,153 @@ internal class JsBytes(val bytes: ByteArray) : ScriptableObject() {
     }
 }
 
-private class JsFetchResultView(private val result: HostFetchResult) : ScriptableObject() {
-    override fun getClassName(): String = "HostFetchResult"
+private class SharedPrototype(private val name: String) : ScriptableObject() {
+    override fun getClassName(): String = name
+}
 
-    fun attach(scope: Scriptable) {
+/**
+ * Per-scope shared Rhino prototypes for [JsFetchResultView], [JsHtmlDocView], and [JsHtmlElView]
+ * so wrapper instances inherit methods without allocating per-element [BaseFunction] closures.
+ */
+private class HostPrototypes(private val scope: Scriptable) {
+    private val objectProto: Scriptable = ScriptableObject.getObjectPrototype(scope)
+
+    val fetchResultProto: ScriptableObject = SharedPrototype("HostFetchResultPrototype").apply {
         parentScope = scope
-        prototype = getObjectPrototype(scope)
-        defineProperty("code", result.code, READONLY or PERMANENT)
-        defineProperty("body", JsBytes(result.body).also { it.attach(scope) }, READONLY or PERMANENT)
-        defineHostFn("header", 1) { _, _, args ->
-            result.header(Context.toString(JsValues.arg(args, 0)))
+        prototype = objectProto
+        defineProtoFn("header", 1) { _, _, thisObj, args ->
+            val view = thisObj as? JsFetchResultView ?: error("HostFetchResult.header requires HostFetchResult")
+            view.result.header(Context.toString(JsValues.arg(args, 0)))
         }
-        defineHostFn("totalLength", 0) { _, _, _ ->
-            result.totalLength()?.toDouble()
+        defineProtoFn("totalLength", 0) { _, _, thisObj, _ ->
+            val view = thisObj as? JsFetchResultView ?: error("HostFetchResult.totalLength requires HostFetchResult")
+            view.result.totalLength()?.toDouble()
         }
-        defineHostFn("text", 0) { _, _, _ ->
-            String(result.body, Charsets.UTF_8)
+        defineProtoFn("text", 0) { _, _, thisObj, _ ->
+            val view = thisObj as? JsFetchResultView ?: error("HostFetchResult.text requires HostFetchResult")
+            String(view.result.body, Charsets.UTF_8)
         }
     }
+
+    val elProto: ScriptableObject = SharedPrototype("HostHtmlElPrototype").apply {
+        parentScope = scope
+        prototype = objectProto
+        defineProtoFn("text", 0) { _, _, thisObj, _ -> requireEl(thisObj).text() }
+        defineProtoFn("html", 0) { _, _, thisObj, _ -> requireEl(thisObj).html() }
+        defineProtoFn("attr", 1) { _, _, thisObj, args ->
+            requireEl(thisObj).attr(Context.toString(JsValues.arg(args, 0)))
+        }
+        defineProtoFn("absUrl", 1) { _, _, thisObj, args ->
+            requireEl(thisObj).absUrl(Context.toString(JsValues.arg(args, 0)))
+        }
+        defineProtoFn("select", 1) { cx, callScope, thisObj, args ->
+            wrapElements(cx, callScope, requireEl(thisObj).select(Context.toString(JsValues.arg(args, 0))))
+        }
+        defineProtoFn("selectFirst", 1) { _, _, thisObj, args ->
+            requireEl(thisObj).selectFirst(Context.toString(JsValues.arg(args, 0)))?.let(::wrapEl)
+        }
+        defineProtoFn("textOf", 1) { _, _, thisObj, args ->
+            requireEl(thisObj).textOf(Context.toString(JsValues.arg(args, 0)))
+        }
+        defineProtoFn("attrOf", 2) { _, _, thisObj, args ->
+            requireEl(thisObj).attrOf(
+                Context.toString(JsValues.arg(args, 0)),
+                Context.toString(JsValues.arg(args, 1)),
+            )
+        }
+        defineProtoFn("absUrlOf", 2) { _, _, thisObj, args ->
+            requireEl(thisObj).absUrlOf(
+                Context.toString(JsValues.arg(args, 0)),
+                Context.toString(JsValues.arg(args, 1)),
+            )
+        }
+        defineProtoFn("bgUrl", 0) { _, _, thisObj, _ ->
+            requireEl(thisObj).bgUrl()
+        }
+        defineProtoFn("imgUrl", 0) { _, _, thisObj, args ->
+            val baseUrl = if (args.isNotEmpty() && !JsValues.isNullish(args[0])) Context.toString(args[0]) else null
+            requireEl(thisObj).imgUrl(baseUrl)
+        }
+        defineProtoFn("imgUrlOf", 1) { _, _, thisObj, args ->
+            val css = Context.toString(JsValues.arg(args, 0))
+            val baseUrl = if (args.size >= 2 && !JsValues.isNullish(args[1])) Context.toString(args[1]) else null
+            requireEl(thisObj).imgUrlOf(css, baseUrl)
+        }
+    }
+
+    val docProto: ScriptableObject = SharedPrototype("HostHtmlDocPrototype").apply {
+        parentScope = scope
+        prototype = objectProto
+        defineProtoFn("select", 1) { cx, callScope, thisObj, args ->
+            wrapElements(cx, callScope, requireDoc(thisObj).select(Context.toString(JsValues.arg(args, 0))))
+        }
+        defineProtoFn("selectFirst", 1) { _, _, thisObj, args ->
+            requireDoc(thisObj).selectFirst(Context.toString(JsValues.arg(args, 0)))?.let(::wrapEl)
+        }
+        defineProtoFn("textOf", 1) { _, _, thisObj, args ->
+            requireDoc(thisObj).textOf(Context.toString(JsValues.arg(args, 0)))
+        }
+        defineProtoFn("attrOf", 2) { _, _, thisObj, args ->
+            requireDoc(thisObj).attrOf(
+                Context.toString(JsValues.arg(args, 0)),
+                Context.toString(JsValues.arg(args, 1)),
+            )
+        }
+        defineProtoFn("absUrlOf", 2) { _, _, thisObj, args ->
+            requireDoc(thisObj).absUrlOf(
+                Context.toString(JsValues.arg(args, 0)),
+                Context.toString(JsValues.arg(args, 1)),
+            )
+        }
+        defineProtoFn("imgUrlOf", 1) { _, _, thisObj, args ->
+            val css = Context.toString(JsValues.arg(args, 0))
+            val baseUrl = if (args.size >= 2 && !JsValues.isNullish(args[1])) Context.toString(args[1]) else null
+            requireDoc(thisObj).imgUrlOf(css, baseUrl)
+        }
+    }
+
+    fun wrapResult(result: HostFetchResult): Scriptable =
+        JsFetchResultView(result).also { view ->
+            view.parentScope = scope
+            view.prototype = fetchResultProto
+            view.defineProperty("code", result.code, ScriptableObject.READONLY or ScriptableObject.PERMANENT)
+            view.defineProperty("body", JsBytes(result.body).also { it.attach(scope) }, ScriptableObject.READONLY or ScriptableObject.PERMANENT)
+        }
+
+    fun wrapDoc(doc: HostHtmlDoc): Scriptable =
+        JsHtmlDocView(doc).also { view ->
+            view.parentScope = scope
+            view.prototype = docProto
+        }
+
+    fun wrapEl(el: HostHtmlEl): Scriptable =
+        JsHtmlElView(el).also { view ->
+            view.parentScope = scope
+            view.prototype = elProto
+        }
+
+    fun wrapElements(cx: Context, callScope: Scriptable, elements: List<HostHtmlEl>): Scriptable {
+        val views = elements.map { wrapEl(it) }
+        return cx.jsArray(callScope, views)
+    }
+
+    private fun requireDoc(thisObj: Scriptable): HostHtmlDoc =
+        (thisObj as? JsHtmlDocView)?.doc ?: error("HostHtmlDoc method requires HostHtmlDoc")
+
+    private fun requireEl(thisObj: Scriptable): HostHtmlEl =
+        (thisObj as? JsHtmlElView)?.el ?: error("HostHtmlEl method requires HostHtmlEl")
+}
+
+private class JsFetchResultView(val result: HostFetchResult) : ScriptableObject() {
+    override fun getClassName(): String = "HostFetchResult"
 }
 
 private class JsHtmlDocView(val doc: HostHtmlDoc) : ScriptableObject() {
     override fun getClassName(): String = "HostHtmlDoc"
-
-    fun attach(scope: Scriptable) {
-        parentScope = scope
-        prototype = getObjectPrototype(scope)
-        defineHostFn("select", 1) { cx, callScope, args ->
-            wrapElements(cx, callScope, doc.select(Context.toString(JsValues.arg(args, 0))))
-        }
-        defineHostFn("selectFirst", 1) { _, callScope, args ->
-            val el = doc.selectFirst(Context.toString(JsValues.arg(args, 0)))
-            el?.let { JsHtmlElView(it).also { view -> view.attach(callScope) } }
-        }
-        defineHostFn("textOf", 1) { _, _, args ->
-            doc.textOf(Context.toString(JsValues.arg(args, 0)))
-        }
-        defineHostFn("attrOf", 2) { _, _, args ->
-            doc.attrOf(
-                Context.toString(JsValues.arg(args, 0)),
-                Context.toString(JsValues.arg(args, 1)),
-            )
-        }
-        defineHostFn("absUrlOf", 2) { _, _, args ->
-            doc.absUrlOf(
-                Context.toString(JsValues.arg(args, 0)),
-                Context.toString(JsValues.arg(args, 1)),
-            )
-        }
-        defineHostFn("imgUrlOf", 1) { _, _, args ->
-            val css = Context.toString(JsValues.arg(args, 0))
-            val baseUrl = if (args.size >= 2 && !JsValues.isNullish(args[1])) Context.toString(args[1]) else null
-            doc.imgUrlOf(css, baseUrl)
-        }
-    }
 }
 
-private class JsHtmlElView(private val el: HostHtmlEl) : ScriptableObject() {
+private class JsHtmlElView(val el: HostHtmlEl) : ScriptableObject() {
     override fun getClassName(): String = "HostHtmlEl"
-
-    fun attach(scope: Scriptable) {
-        parentScope = scope
-        prototype = getObjectPrototype(scope)
-        defineHostFn("text", 0) { _, _, _ -> el.text() }
-        defineHostFn("html", 0) { _, _, _ -> el.html() }
-        defineHostFn("attr", 1) { _, _, args -> el.attr(Context.toString(JsValues.arg(args, 0))) }
-        defineHostFn("absUrl", 1) { _, _, args -> el.absUrl(Context.toString(JsValues.arg(args, 0))) }
-        defineHostFn("select", 1) { cx, callScope, args ->
-            wrapElements(cx, callScope, el.select(Context.toString(JsValues.arg(args, 0))))
-        }
-        defineHostFn("selectFirst", 1) { _, callScope, args ->
-            val child = el.selectFirst(Context.toString(JsValues.arg(args, 0)))
-            child?.let { JsHtmlElView(it).also { view -> view.attach(callScope) } }
-        }
-        defineHostFn("textOf", 1) { _, _, args ->
-            el.textOf(Context.toString(JsValues.arg(args, 0)))
-        }
-        defineHostFn("attrOf", 2) { _, _, args ->
-            el.attrOf(
-                Context.toString(JsValues.arg(args, 0)),
-                Context.toString(JsValues.arg(args, 1)),
-            )
-        }
-        defineHostFn("absUrlOf", 2) { _, _, args ->
-            el.absUrlOf(
-                Context.toString(JsValues.arg(args, 0)),
-                Context.toString(JsValues.arg(args, 1)),
-            )
-        }
-        defineHostFn("bgUrl", 0) { _, _, _ ->
-            el.bgUrl()
-        }
-        defineHostFn("imgUrl", 0) { _, _, args ->
-            val baseUrl = if (args.isNotEmpty() && !JsValues.isNullish(args[0])) Context.toString(args[0]) else null
-            el.imgUrl(baseUrl)
-        }
-        defineHostFn("imgUrlOf", 1) { _, _, args ->
-            val css = Context.toString(JsValues.arg(args, 0))
-            val baseUrl = if (args.size >= 2 && !JsValues.isNullish(args[1])) Context.toString(args[1]) else null
-            el.imgUrlOf(css, baseUrl)
-        }
-    }
 }
 
 internal fun unwrapBytes(value: Any?): ByteArray {
@@ -288,7 +336,7 @@ internal fun parseFetchSpec(value: Any?): HostFetchSpec {
     return HostFetchSpec(url = url, method = method, headers = headers)
 }
 
-private fun readStringMap(value: Any?): Map<String, String> {
+internal fun readStringMap(value: Any?): Map<String, String> {
     if (JsValues.isNullish(value)) return emptyMap()
     val obj = value as? Scriptable ?: return emptyMap()
     val out = linkedMapOf<String, String>()
@@ -304,14 +352,6 @@ private fun readStringMap(value: Any?): Map<String, String> {
     return out
 }
 
-private fun wrapResult(cx: Context, scope: Scriptable, result: HostFetchResult): Scriptable =
-    JsFetchResultView(result).also { it.attach(scope) }
-
-private fun wrapElements(cx: Context, scope: Scriptable, elements: List<HostHtmlEl>): Scriptable {
-    val views = elements.map { JsHtmlElView(it).also { view -> view.attach(scope) } }
-    return cx.jsArray(scope, views)
-}
-
 internal fun Context.jsArray(scope: Scriptable, elements: List<Any?>): Scriptable {
     val arr = arrayOfNulls<Any>(elements.size)
     for (i in elements.indices) arr[i] = elements[i]
@@ -322,6 +362,12 @@ internal fun ScriptableObject.defineHostFn(
     name: String,
     arity: Int,
     body: (Context, Scriptable, Array<out Any?>) -> Any?,
+) = defineProtoFn(name, arity) { cx, scope, _, args -> body(cx, scope, args) }
+
+private fun ScriptableObject.defineProtoFn(
+    name: String,
+    arity: Int,
+    body: (Context, Scriptable, Scriptable, Array<out Any?>) -> Any?,
 ) {
     val fn = object : BaseFunction() {
         override fun getFunctionName(): String = name
@@ -334,7 +380,7 @@ internal fun ScriptableObject.defineHostFn(
             args: Array<out Any>,
         ): Any? {
             @Suppress("UNCHECKED_CAST")
-            val result = body(cx, scope, args as Array<out Any?>)
+            val result = body(cx, scope, thisObj, args as Array<out Any?>)
             return if (result === Unit) Undefined.instance else result
         }
     }

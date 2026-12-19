@@ -42,30 +42,14 @@ class JsEngine(
             policy = RequestPolicy(userAgent = ToonClient.USER_AGENT),
             language = null,
         )
-        val cx = JsSandbox.enter()
-        val deadline = System.currentTimeMillis() + callTimeoutMs
-        val budget = CallBudget(deadlineEpochMs = deadline)
-        api.budget = budget
-        api.deadlineEpochMs = deadline
-        api.http = http
-        cx.putThreadLocal(JsSandbox.BUDGET_KEY, budget)
-        val interrupter = scheduleInterrupt(Thread.currentThread(), budget)
-        try {
+        return runInSandbox(api, http) { cx ->
             val scope = JsSandbox.createScope(cx)
             api.scope = scope
             HostObject(api).install(scope)
             cx.evaluateString(scope, script, fileName, 1, null)
             val sourceObj = ScriptableObject.getProperty(scope, "source") as? Scriptable
                 ?: throw IllegalArgumentException("source가 없음")
-            return readHandle(api, scope, sourceObj)
-        } catch (e: Throwable) {
-            throw translate(e, budget)
-        } finally {
-            interrupter.cancel(false)
-            Thread.interrupted()
-            api.http = null
-            api.budget = null
-            Context.exit()
+            readHandle(api, scope, sourceObj)
         }
     }
 
@@ -207,35 +191,41 @@ class JsEngine(
         handle: JsSourceHandle,
         http: SourceHttp?,
         block: (Context) -> Any?,
-    ): Any? {
-        synchronized(handle.lock) {
-            val cx = JsSandbox.enter()
-            val deadline = System.currentTimeMillis() + callTimeoutMs
-            val budget = CallBudget(deadlineEpochMs = deadline)
-            handle.api.budget = budget
-            handle.api.deadlineEpochMs = deadline
-            handle.api.http = http
-            cx.putThreadLocal(JsSandbox.BUDGET_KEY, budget)
-            val interrupter = scheduleInterrupt(Thread.currentThread(), budget)
-            try {
-                return block(cx)
-            } catch (e: Throwable) {
-                throw translate(e, budget)
-            } finally {
-                interrupter.cancel(false)
-                Thread.interrupted()
-                handle.api.http = null
-                handle.api.budget = null
-                Context.exit()
-            }
+    ): Any? = synchronized(handle.lock) {
+        runInSandbox(handle.api, http, block)
+    }
+
+    private fun <T> runInSandbox(
+        api: HostApiV1Impl,
+        http: SourceHttp?,
+        block: (Context) -> T,
+    ): T {
+        val cx = JsSandbox.enter()
+        val deadline = System.currentTimeMillis() + callTimeoutMs
+        val budget = CallBudget(deadlineEpochMs = deadline)
+        api.budget = budget
+        api.deadlineEpochMs = deadline
+        api.http = http
+        cx.putThreadLocal(JsSandbox.BUDGET_KEY, budget)
+        val interrupter = scheduleInterrupt(Thread.currentThread(), budget)
+        try {
+            return block(cx)
+        } catch (e: Throwable) {
+            throw translate(e, budget)
+        } finally {
+            budget.markCompleted()
+            interrupter.cancel(false)
+            Thread.interrupted()
+            api.http = null
+            api.budget = null
+            Context.exit()
         }
     }
 
     private fun scheduleInterrupt(targetThread: Thread, budget: CallBudget) =
         JsSandbox.timeoutScheduler.schedule(
             Runnable {
-                budget.timedOut.set(true)
-                targetThread.interrupt()
+                budget.interruptIfActive(targetThread)
             },
             (budget.deadlineEpochMs - System.currentTimeMillis()).coerceAtLeast(0L),
             TimeUnit.MILLISECONDS,
@@ -562,20 +552,4 @@ private fun configToJs(cx: Context, scope: Scriptable, config: SourceConfig): Sc
 
 private fun putJs(obj: Scriptable, name: String, value: Any?) {
     ScriptableObject.putProperty(obj, name, value ?: Undefined.instance)
-}
-
-private fun readStringMap(value: Any?): Map<String, String> {
-    if (JsValues.isNullish(value)) return emptyMap()
-    val obj = value as? Scriptable ?: return emptyMap()
-    val out = linkedMapOf<String, String>()
-    for (id in obj.ids) {
-        val raw = when (id) {
-            is Int -> obj.get(id, obj)
-            is String -> ScriptableObject.getProperty(obj, id)
-            else -> ScriptableObject.getProperty(obj, id.toString())
-        }
-        if (JsValues.isNullish(raw)) continue
-        out[id.toString()] = Context.toString(raw)
-    }
-    return out
 }

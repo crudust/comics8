@@ -2,6 +2,7 @@ package com.comics8.shared.image
 
 import coil3.Extras
 import coil3.decode.DecodeUtils
+import coil3.fetch.SourceFetchResult
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.Options
@@ -10,6 +11,7 @@ import coil3.size.Dimension
 import coil3.size.Precision
 import coil3.size.Scale
 import coil3.size.Size
+import com.comics8.core.image.AvifDecoder
 import com.comics8.core.image.ReaderDecodeSizing
 import com.comics8.core.model.CropRect
 import com.comics8.core.model.ImageHalf
@@ -105,6 +107,15 @@ fun computeAvifSampleSize(
     return minOf(srcWidth / targetWidth, srcHeight / targetHeight)
         .takeHighestOneBit()
         .coerceAtLeast(1)
+}
+
+/** Returns `true` when [SourceFetchResult] carries an AVIF MIME type or `ftyp` AVIF header. */
+fun SourceFetchResult.isAvifSource(): Boolean {
+    if (mimeType.equals("image/avif", ignoreCase = true)) return true
+    val peek = source.source().peek()
+    val header = ByteArray(64)
+    val read = peek.read(header)
+    return read >= 12 && AvifDecoder.isAvif(if (read == header.size) header else header.copyOf(read))
 }
 
 /** Caches computed split-mode content crop rectangles by `(url, half)`. */

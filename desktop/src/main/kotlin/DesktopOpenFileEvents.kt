@@ -5,6 +5,7 @@ import java.io.File
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.CompletableFuture
 import javax.swing.SwingUtilities
 
 /** Bridges macOS open-document and URI events to the Compose application lifecycle. */
@@ -14,12 +15,29 @@ internal object DesktopOpenFileEvents {
     private var listener: ((File) -> Unit)? = null
     var onBringToFront: (() -> Unit)? = null
 
+    internal var dispatchOnEdt: (() -> Unit) -> Unit = ::defaultDispatchOnEdt
+    internal var backgroundRunner: (() -> Unit) -> Unit = ::defaultBackgroundRunner
+
+    private fun defaultDispatchOnEdt(action: () -> Unit) {
+        if (SwingUtilities.isEventDispatchThread()) {
+            action()
+        } else {
+            SwingUtilities.invokeLater(action)
+        }
+    }
+
+    private fun defaultBackgroundRunner(task: () -> Unit) {
+        CompletableFuture.runAsync(task)
+    }
+
     internal fun resetForTest() {
         synchronized(lock) {
             pending.clear()
             listener = null
             onBringToFront = null
         }
+        dispatchOnEdt = ::defaultDispatchOnEdt
+        backgroundRunner = ::defaultBackgroundRunner
     }
 
     fun install() {
@@ -54,19 +72,33 @@ internal object DesktopOpenFileEvents {
     }
 
     fun acceptArgs(args: List<String>) {
-        if (args.isEmpty()) return
-        val files = args.mapNotNull { arg ->
+        val rawTargets = args.mapNotNull { arg ->
             val trimmed = arg.trim()
-            if (trimmed.isEmpty() || trimmed.startsWith("-")) null else parsePathOrUri(trimmed)
+            if (trimmed.isEmpty() || trimmed.startsWith("-")) null else trimmed
         }
-        if (files.isNotEmpty()) {
-            accept(files)
+        if (rawTargets.isEmpty()) return
+        val hasSmb = rawTargets.any { it.startsWith("smb://", ignoreCase = true) || it.startsWith("smb:", ignoreCase = true) }
+        if (hasSmb && SwingUtilities.isEventDispatchThread()) {
+            backgroundRunner {
+                accept(rawTargets.map(::parsePathOrUri))
+            }
+        } else {
+            accept(rawTargets.map(::parsePathOrUri))
         }
     }
 
     fun acceptUri(uri: URI) {
-        val file = parsePathOrUri(uri.toString())
-        accept(listOf(file))
+        val raw = uri.toString()
+        val isSmb = raw.trim().let {
+            it.startsWith("smb://", ignoreCase = true) || it.startsWith("smb:", ignoreCase = true)
+        }
+        if (isSmb) {
+            backgroundRunner {
+                accept(listOf(parsePathOrUri(raw)))
+            }
+        } else {
+            accept(listOf(parsePathOrUri(raw)))
+        }
     }
 
     internal fun accept(files: List<File>) {
@@ -177,14 +209,6 @@ internal object DesktopOpenFileEvents {
     }
 
     private fun dispatch(action: () -> Unit) {
-        if (SwingUtilities.isEventDispatchThread()) {
-            action()
-        } else {
-            try {
-                SwingUtilities.invokeAndWait(action)
-            } catch (_: Exception) {
-                action()
-            }
-        }
+        dispatchOnEdt(action)
     }
 }

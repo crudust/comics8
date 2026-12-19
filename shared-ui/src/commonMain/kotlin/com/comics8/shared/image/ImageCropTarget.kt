@@ -4,14 +4,20 @@ import androidx.compose.ui.graphics.ImageBitmap
 import coil3.Image
 
 /**
- * Decoded bitmap handle + pixel accessor used by dual-page split content-crop calculation
- * without pulling platform bitmap classes into common composables.
+ * Decoded bitmap handle + off-main pixel accessor used by dual-page split content-crop calculation
+ * without pulling platform bitmap classes into common composables or copying HARDWARE bitmaps
+ * on the main thread.
  */
-data class CropImageTarget(
-    val imageBitmap: ImageBitmap,
-    val width: Int,
-    val height: Int,
-    val getPixelRgb: (x: Int, y: Int) -> Int,
-)
+interface CropImageTarget {
+    val imageBitmap: ImageBitmap
+    val width: Int
+    val height: Int
+
+    /**
+     * Runs [block] with a pixel reader for this image, performing any platform GPU->CPU copy
+     * lazily and releasing temporary buffers before returning. Must be invoked off the main thread.
+     */
+    fun <T> withPixelReader(block: (getPixelRgb: (x: Int, y: Int) -> Int) -> T): T?
+}
 
 expect fun extractCropImageTarget(image: Image): CropImageTarget?

@@ -1,80 +1,34 @@
 package com.comics8.desktop.data
 
-import com.comics8.core.network.SharedHttpClient
+import com.comics8.core.network.UpdateDownloader
+import com.comics8.core.util.AtomicFiles
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.Request
 import java.io.File
-import java.io.FileOutputStream
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.util.concurrent.TimeUnit
-import java.util.zip.ZipException
 import kotlin.system.exitProcess
 
 object DesktopUpdateManager {
-    private val httpClient by lazy {
-        SharedHttpClient.newBuilder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .build()
-    }
-
-
     private val updateDir = File(System.getProperty("user.home"), ".comics8/updates").apply { mkdirs() }
 
     suspend fun downloadAndApplyUpdate(
         downloadUrl: String,
         onProgress: (Float) -> Unit,
+        onRequestExit: () -> Unit = { exitProcess(0) },
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val isWindows = System.getProperty("os.name", "").lowercase().contains("win")
             val zipFileName = if (isWindows) "Comics8-win.zip" else "Comics8-mac.zip"
             val zipFile = File(updateDir, zipFileName)
-            val partialZip = File(updateDir, "$zipFileName.part")
-            partialZip.delete()
 
-            val request = Request.Builder()
-                .url(downloadUrl)
-                .header("User-Agent", "Comics8-Desktop/Updater")
-                .get()
-                .build()
-
-            try {
-                httpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        return@withContext Result.failure(Exception("다운로드 실패 (HTTP ${response.code})"))
-                    }
-
-                    val body = response.body
-                    val totalBytes = body.contentLength()
-                    var downloadedBytes = 0L
-
-                    body.byteStream().use { input ->
-                        FileOutputStream(partialZip).use { output ->
-                            val buffer = ByteArray(65536)
-                            var read: Int
-                            while (input.read(buffer).also { read = it } != -1) {
-                                output.write(buffer, 0, read)
-                                downloadedBytes += read
-                                if (totalBytes > 0) {
-                                    onProgress(downloadedBytes.toFloat() / totalBytes.toFloat())
-                                }
-                            }
-                            output.fd.sync()
-                        }
-                    }
-                    check(totalBytes < 0 || downloadedBytes == totalBytes) {
-                        "다운로드 크기가 일치하지 않습니다. (예상 $totalBytes, 실제 $downloadedBytes)"
-                    }
-                }
-                moveReplacing(partialZip, zipFile)
-            } finally {
-                partialZip.delete()
-            }
-
-            onProgress(1.0f)
+            UpdateDownloader.downloadToFile(
+                url = downloadUrl,
+                destination = zipFile,
+                userAgent = "Comics8-Desktop/Updater",
+                onProgress = onProgress,
+            )
 
             // Extract ZIP
             val extractedDir = File(updateDir, "extracted")
@@ -85,7 +39,7 @@ object DesktopUpdateManager {
             try {
                 unzip(zipFile, partialExtractedDir)
                 extractedDir.deleteRecursively()
-                moveReplacing(partialExtractedDir, extractedDir)
+                AtomicFiles.moveReplacing(partialExtractedDir, extractedDir)
             } finally {
                 partialExtractedDir.deleteRecursively()
             }
@@ -99,8 +53,13 @@ object DesktopUpdateManager {
                 applyMacUpdate(currentPid, extractedDir, destApp)
             }
 
-            // Terminate current process to allow updater to replace app
-            exitProcess(0)
+            // Request graceful application shutdown on the UI thread (flushes sync/DB WAL cleanly).
+            withContext(Dispatchers.Main) {
+                onRequestExit()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -258,19 +217,6 @@ object DesktopUpdateManager {
                     }
                 }
             }
-        }
-    }
-
-    private fun moveReplacing(source: File, destination: File) {
-        try {
-            Files.move(
-                source.toPath(),
-                destination.toPath(),
-                StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING,
-            )
-        } catch (_: AtomicMoveNotSupportedException) {
-            Files.move(source.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
         }
     }
 }

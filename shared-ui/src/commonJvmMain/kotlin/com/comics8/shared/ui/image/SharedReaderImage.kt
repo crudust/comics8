@@ -13,14 +13,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import com.comics8.shared.ui.icons.BrokenImage
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -33,6 +32,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import coil3.Extras
 import coil3.compose.LocalPlatformContext
 import coil3.compose.SubcomposeAsyncImage
 import coil3.compose.SubcomposeAsyncImageContent
@@ -51,9 +51,12 @@ import com.comics8.shared.image.extractCropImageTarget
 import com.comics8.shared.image.readerImageSizing
 import com.comics8.shared.image.readerTile
 import com.comics8.shared.image.readerTileIdentity
+import com.comics8.shared.ui.icons.BrokenImage
 import com.comics8.shared.ui.theme.LocalStrings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+private val ReaderRefreshNonceKey: Extras.Key<Long> = Extras.Key(0L)
 
 @Composable
 fun ReaderImage(
@@ -65,14 +68,17 @@ fun ReaderImage(
     alignment: Alignment = Alignment.Center,
     half: ImageHalf = ImageHalf.FULL,
     tile: ImageTile? = null,
+    refreshEpoch: Long = 0L,
     minPlaceholderHeight: Dp = 480.dp,
     onDimensionsLoaded: ((width: Int, height: Int) -> Unit)? = null,
     onRefreshEpisode: (() -> Unit)? = null,
 ) {
     val strings = LocalStrings.current
     val platformContext = LocalPlatformContext.current
-    var retryKey by remember(url) { mutableStateOf(0) }
-    val imageModel = remember(url, half, tile, retryKey, maxBitmapSize, platformContext) {
+    var retryKey by remember(url) { mutableIntStateOf(0) }
+    val initialRefreshEpoch = remember(url) { refreshEpoch }
+    val isRefreshed = refreshEpoch > initialRefreshEpoch
+    val imageModel = remember(url, tile, retryKey, refreshEpoch, maxBitmapSize, platformContext) {
         val isTiled = tile != null && tile.tileCount > 1
         ImageRequest.Builder(platformContext)
             .data(url)
@@ -82,11 +88,14 @@ fun ReaderImage(
                 if (isTiled) {
                     memoryCacheKey(readerTileIdentity(url.toString(), tile))
                 }
-                if (retryKey > 0) {
+                if (retryKey > 0 || isRefreshed) {
                     memoryCachePolicy(CachePolicy.WRITE_ONLY)
                     if (isTiled) {
                         diskCachePolicy(CachePolicy.WRITE_ONLY)
                     }
+                    // Distinct extra nonce ensures consecutive retries or refresh bumps always
+                    // produce a non-equal ImageRequest that Coil re-executes.
+                    extras[ReaderRefreshNonceKey] = (retryKey.toLong() shl 32) xor refreshEpoch
                     httpHeaders(
                         NetworkHeaders.Builder()
                             .set(ComicImageInterceptor.HEADER_RETRY_MODE, ComicImageInterceptor.RETRY_MODE_MANUAL)
@@ -175,11 +184,14 @@ fun ReaderImage(
             if (half == ImageHalf.FULL) {
                 SubcomposeAsyncImageContent()
             } else {
+                val cropKeyUrl = url.orEmpty()
+                val cachedRect = remember(half, cropKeyUrl, refreshEpoch) {
+                    ReaderCropRectCache.get(cropKeyUrl, half)
+                }
                 val cropTarget = remember(successState.result.image) {
                     extractCropImageTarget(successState.result.image)
                 }
                 if (cropTarget != null) {
-                    val cropKeyUrl = url.orEmpty()
                     val w = cropTarget.width
                     val h = cropTarget.height
                     val regionLeft = if (half == ImageHalf.LEFT) 0 else w / 2
@@ -187,31 +199,31 @@ fun ReaderImage(
                     val fallbackRect = remember(regionLeft, regionRight, h) {
                         CropRect(regionLeft, 0, regionRight, h)
                     }
-                    val cachedRect = remember(cropTarget, half, cropKeyUrl) {
-                        ReaderCropRectCache.get(cropKeyUrl, half)
-                    }
                     val cropRect by produceState(
                         initialValue = cachedRect ?: fallbackRect,
                         key1 = cropTarget,
                         key2 = half,
                         key3 = cropKeyUrl,
                     ) {
-                        if (cachedRect != null) {
-                            value = cachedRect
+                        val hit = cachedRect ?: ReaderCropRectCache.get(cropKeyUrl, half)
+                        if (hit != null) {
+                            value = hit
                         } else {
                             val computed = withContext(Dispatchers.Default) {
                                 try {
-                                    computeContentCropRect(
-                                        regionLeft = regionLeft,
-                                        regionTop = 0,
-                                        regionRight = regionRight,
-                                        regionBottom = h,
-                                        maxCropFractionX = 0.45f,
-                                        maxCropFractionY = 0.20f,
-                                        whiteThreshold = 225,
-                                        whiteRatio = 0.95f,
-                                        getPixelRgb = cropTarget.getPixelRgb,
-                                    )
+                                    cropTarget.withPixelReader { getPixelRgb ->
+                                        computeContentCropRect(
+                                            regionLeft = regionLeft,
+                                            regionTop = 0,
+                                            regionRight = regionRight,
+                                            regionBottom = h,
+                                            maxCropFractionX = 0.45f,
+                                            maxCropFractionY = 0.20f,
+                                            whiteThreshold = 225,
+                                            whiteRatio = 0.95f,
+                                            getPixelRgb = getPixelRgb,
+                                        )
+                                    } ?: fallbackRect
                                 } catch (_: Exception) {
                                     fallbackRect
                                 }
@@ -228,7 +240,7 @@ fun ReaderImage(
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val srcW = cropRect.width.toFloat()
                             val srcH = cropRect.height.toFloat()
-                            if (srcW > 0 && srcH > 0) {
+                            if (srcW > 0f && srcH > 0f && size.width > 0f && size.height > 0f) {
                                 val pageAspectRatio = srcW / srcH
                                 val containerWidth = size.width
                                 val containerHeight = size.height

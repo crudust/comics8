@@ -79,6 +79,15 @@ internal class ReaderSessionCoordinator(
     fun openEpisode(episode: EpisodeItem) {
         pageDwellSyncJob?.cancel()
         pageDwellSyncJob = null
+        pageSaveJob?.cancel()
+        pageSaveJob = null
+        val stalePending = pendingPageSave
+        pendingPageSave = null
+        if (stalePending != null && stalePending.second != episode.wrId) {
+            scope.launch {
+                repository.saveEpisodePage(stalePending.first, stalePending.second, stalePending.third)
+            }
+        }
         controller.browseSearch.cancelEpisodeJob()
         controller.browseSearch.cancelEpisodeCountSync()
         val current = state.value
@@ -404,9 +413,15 @@ internal class ReaderSessionCoordinator(
         val series = current.series
         val currentEp = current.currentEpisode
         if (series != null && currentEp != null && externalReaderSession == null) {
+            pageDwellSyncJob?.cancel()
+            pageDwellSyncJob = null
+            pageSaveJob?.cancel()
+            pageSaveJob = null
+            pendingPageSave = null
             val totalImages = current.readerImages.size
             val lastPage = if (totalImages > 0) totalImages - 1 else currentEp.lastReadPage
             val completedPage = ReaderProgress.encodePage(lastPage, completed = true)
+            lastSavedPage = Triple(series.workId(), currentEp.wrId, completedPage)
             state.update { curr ->
                 updateEpisodePageState(curr, currentEp.wrId, currentPage = lastPage, persistedPage = completedPage)
             }
@@ -476,6 +491,8 @@ internal class ReaderSessionCoordinator(
                 ReaderDomain.PageEdge.LAST -> result.items.lastOrNull()
             }
             target?.let(::openEpisode)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
         }
     }

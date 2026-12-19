@@ -1,18 +1,26 @@
 package com.comics8.shared.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.comics8.core.app.AppScreen
 import com.comics8.core.app.AppUiState
 import com.comics8.core.app.SharedAppController
+import com.comics8.core.i18n.AppLanguage
+import com.comics8.core.i18n.I18n
+import com.comics8.core.model.BrowseTab
 import com.comics8.shared.ui.browse.BrowsePane
 import com.comics8.shared.ui.components.ArtistPickDialog
 import com.comics8.shared.ui.components.DownloadOptionsDialog
@@ -26,6 +34,31 @@ import com.comics8.shared.ui.history.HistoryPane
 import com.comics8.shared.ui.series.SeriesPane
 import com.comics8.shared.ui.settings.SettingsPane
 import com.comics8.shared.ui.source.SourceManagerPane
+import com.comics8.shared.ui.theme.LocalStrings
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+fun defaultBackupFileName(now: Date = Date()): String {
+    val timeTag = SimpleDateFormat("yyyyMMdd_HHmm", Locale.getDefault()).format(now)
+    return "comics8_backup_$timeTag.json"
+}
+
+@Composable
+fun SharedPlatformRoot(
+    appLanguage: AppLanguage,
+    platformBridge: PlatformUiBridge,
+    backHandler: @Composable (Boolean, () -> Unit) -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val strings = remember(appLanguage) { I18n.strings(appLanguage) }
+    CompositionLocalProvider(
+        LocalStrings provides strings,
+        LocalPlatformUiBridge provides platformBridge,
+        LocalPlatformBackHandler provides backHandler,
+        content = content,
+    )
+}
 
 @Composable
 fun SharedAppShell(
@@ -42,7 +75,6 @@ fun SharedAppShell(
     onImportJs: () -> Unit,
     onPickLocalFolder: () -> Unit,
     onRemoveLocalFolder: (String) -> Unit,
-    onAddLibraryFolder: () -> Unit = onPickLocalFolder,
     libraryRootLabel: (String) -> String = { it },
     onExportBackup: (onResult: (Boolean, String) -> Unit) -> Unit,
     onImportBackup: (onResult: (Boolean, String) -> Unit) -> Unit,
@@ -58,7 +90,41 @@ fun SharedAppShell(
     ) -> Unit = { _, content -> content(Modifier.fillMaxSize()) },
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier = modifier.fillMaxSize()) {
+    val browseGridStates = remember { mutableMapOf<Pair<String?, BrowseTab?>, LazyGridState>() }
+    LaunchedEffect(state.activeSourceId) {
+        browseGridStates.keys.retainAll { it.first == state.activeSourceId }
+    }
+    val browseKey = state.activeSourceId to state.tab
+    val browseGridState = remember(browseKey) {
+        browseGridStates.getOrPut(browseKey) { LazyGridState() }
+    }
+
+    val seriesKey = state.series?.workId() to state.episodePage
+    val seriesListState = remember(seriesKey) { LazyListState() }
+    val historyListState = remember(state.activeSourceId) { LazyListState() }
+    val downloadsListState = remember(state.activeSourceId) { LazyListState() }
+
+    var lastHandledScrollTrigger by remember { mutableIntStateOf(state.scrollToTopTrigger) }
+    LaunchedEffect(state.scrollToTopTrigger) {
+        if (state.scrollToTopTrigger > lastHandledScrollTrigger) {
+            lastHandledScrollTrigger = state.scrollToTopTrigger
+            when (state.screen) {
+                AppScreen.Browse -> browseGridState.scrollToItem(0)
+                AppScreen.Series -> seriesListState.scrollToItem(0)
+                AppScreen.History -> historyListState.scrollToItem(0)
+                AppScreen.Downloads -> downloadsListState.scrollToItem(0)
+                else -> Unit
+            }
+        }
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val viewportWidthDp = maxWidth.value.toInt()
+        val viewportHeightDp = maxHeight.value.toInt()
+        LaunchedEffect(viewportWidthDp, viewportHeightDp) {
+            controller.updateViewportSize(viewportWidthDp, viewportHeightDp)
+        }
+
         when (state.screen) {
             AppScreen.Reader -> readerContent()
             AppScreen.Settings -> SettingsPane(
@@ -75,6 +141,7 @@ fun SharedAppShell(
             AppScreen.SourceManager -> SourceManagerPane(
                 state = state,
                 controller = controller,
+                onImportJs = onImportJs,
                 onPickLocalFolder = onPickLocalFolder,
                 onRemoveLocalFolder = onRemoveLocalFolder,
                 libraryRootLabel = libraryRootLabel,
@@ -90,13 +157,12 @@ fun SharedAppShell(
                     )
                     when (state.screen) {
                         AppScreen.Series -> {
-                            val listState = rememberLazyListState()
                             Box(modifier = Modifier.weight(1f)) {
-                                seriesPaneWrapper(listState) { paneModifier ->
+                                seriesPaneWrapper(seriesListState) { paneModifier ->
                                     SeriesPane(
                                         state = state,
                                         controller = controller,
-                                        listState = listState,
+                                        listState = seriesListState,
                                         modifier = paneModifier,
                                     )
                                 }
@@ -105,25 +171,26 @@ fun SharedAppShell(
                         AppScreen.History -> HistoryPane(
                             state = state,
                             controller = controller,
+                            listState = historyListState,
                             onImportJs = onImportJs,
                             modifier = Modifier.weight(1f),
                         )
                         AppScreen.Downloads -> DownloadsPane(
                             state = state,
                             controller = controller,
+                            listState = downloadsListState,
                             onImportJs = onImportJs,
                             modifier = Modifier.weight(1f),
                         )
                         else -> key(state.activeSourceId, state.tab) {
-                            val gridState = rememberLazyGridState()
                             Box(modifier = Modifier.weight(1f)) {
-                                browsePaneWrapper(gridState) { paneModifier ->
+                                browsePaneWrapper(browseGridState) { paneModifier ->
                                     BrowsePane(
                                         state = state,
                                         controller = controller,
-                                        gridState = gridState,
+                                        gridState = browseGridState,
                                         onImportJs = onImportJs,
-                                        onAddLibraryFolder = onAddLibraryFolder,
+                                        onAddLibraryFolder = onPickLocalFolder,
                                         modifier = paneModifier,
                                     )
                                 }

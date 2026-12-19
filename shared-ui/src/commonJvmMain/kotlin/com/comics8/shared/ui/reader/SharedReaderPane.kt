@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -72,8 +73,10 @@ import coil3.request.SuccessResult
 import coil3.size.Size as CoilSize
 import com.comics8.core.app.AppUiState
 import com.comics8.core.app.SharedAppController
+import com.comics8.core.image.ReaderDecodeSizing
 import com.comics8.core.model.DualSpread
 import com.comics8.core.model.ImageHalf
+import com.comics8.core.model.ImageTile
 import com.comics8.core.model.PageTapZone
 import com.comics8.core.model.ReadDirection
 import com.comics8.core.model.ReaderDomain
@@ -82,7 +85,6 @@ import com.comics8.core.model.SplitMode
 import com.comics8.core.model.ViewMode
 import com.comics8.core.model.buildDualSpreads
 import com.comics8.core.model.buildSinglePageSlices
-import com.comics8.core.image.ReaderDecodeSizing
 import com.comics8.shared.image.ReaderCropRectCache
 import com.comics8.shared.image.readerImageSizing
 import com.comics8.shared.image.toCoilSize
@@ -93,12 +95,14 @@ import com.comics8.shared.ui.components.EpisodeBoundaryPrompt
 import com.comics8.shared.ui.components.ErrorPane
 import com.comics8.shared.ui.components.LoadingPane
 import com.comics8.shared.ui.components.TopBar
+import com.comics8.shared.ui.components.ZoomableBox
 import com.comics8.shared.ui.image.ReaderImage
 import com.comics8.shared.ui.settings.ReaderSettingsPane
 import com.comics8.shared.ui.theme.AppTheme
 import com.comics8.shared.ui.theme.LocalStrings
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -122,8 +126,15 @@ private const val READER_PRELOAD_WAIT_FOR_CURRENT_MS = 600L
 private val SINGLE_PRELOAD_OFFSETS = listOf(2, 3)
 private val DUAL_PRELOAD_OFFSETS = listOf(2)
 
+/** Mutable non-snapshot holder for imperative effect bookkeeping without triggering recomposition. */
+private class RefHolder<T>(var value: T)
+
 /** Reading position inside one page image, so tiling plan changes never move the reader. */
-private data class ReaderScrollAnchor(val imageIndex: Int, val tileCount: Int)
+private data class ReaderScrollAnchor(
+    val imageIndex: Int,
+    val tileIndex: Int,
+    val tileCount: Int,
+)
 
 private data class PreloadTarget(
     val imageIndex: Int,
@@ -138,11 +149,11 @@ private fun RestoreEpisodePositionEffect(
     lastReadPage: Int,
     onRestore: suspend (targetPage: Int) -> Unit,
 ) {
-    var restoredWrId by remember { mutableStateOf<String?>(null) }
+    val restoredWrIdRef = remember { RefHolder<String?>(null) }
     val currentOnRestore by rememberUpdatedState(onRestore)
     LaunchedEffect(wrId, isReady) {
-        if (wrId != null && wrId != restoredWrId && isReady) {
-            restoredWrId = wrId
+        if (wrId != null && wrId != restoredWrIdRef.value && isReady) {
+            restoredWrIdRef.value = wrId
             currentOnRestore(lastReadPage)
         }
     }
@@ -150,33 +161,110 @@ private fun RestoreEpisodePositionEffect(
 
 @Composable
 private fun PreloadReaderImagesEffect(
-    currentPage: Int,
+    pagerState: PagerState,
     readerImages: List<String>,
     sizeKey: Any?,
-    currentPageReady: Boolean,
-    resolveTargets: () -> List<PreloadTarget>,
+    isPageReady: (page: Int) -> Boolean,
+    resolveTargets: (page: Int) -> List<PreloadTarget>,
     onDimensionsLoaded: (imageIndex: Int, width: Int, height: Int) -> Unit,
 ) {
     val platformContext = LocalPlatformContext.current
+    val currentIsPageReady by rememberUpdatedState(isPageReady)
     val currentResolveTargets by rememberUpdatedState(resolveTargets)
     val currentOnDimensionsLoaded by rememberUpdatedState(onDimensionsLoaded)
-    LaunchedEffect(currentPage, readerImages, sizeKey, currentPageReady) {
-        delay(if (currentPageReady) READER_PRELOAD_DEBOUNCE_MS else READER_PRELOAD_WAIT_FOR_CURRENT_MS)
-        val imageLoader = SingletonImageLoader.get(platformContext)
-        val targets = currentResolveTargets().distinctBy { it.url }
-        if (targets.isEmpty()) return@LaunchedEffect
-        for (target in targets) {
-            val result = imageLoader.execute(
-                ImageRequest.Builder(platformContext)
-                    .data(target.url)
-                    .readerImageSizing(target.maxBitmapSize)
-                    .build(),
-            )
-            if (result is SuccessResult && result.image.width > 0 && result.image.height > 0) {
-                currentOnDimensionsLoaded(target.imageIndex, result.image.width, result.image.height)
+    LaunchedEffect(pagerState, readerImages, sizeKey) {
+        snapshotFlow {
+            val page = pagerState.currentPage
+            page to currentIsPageReady(page)
+        }
+            .distinctUntilChanged()
+            .collectLatest { (page, pageReady) ->
+                delay(if (pageReady) READER_PRELOAD_DEBOUNCE_MS else READER_PRELOAD_WAIT_FOR_CURRENT_MS)
+                val imageLoader = SingletonImageLoader.get(platformContext)
+                val targets = currentResolveTargets(page).distinctBy { it.url }
+                if (targets.isEmpty()) return@collectLatest
+                for (target in targets) {
+                    val result = imageLoader.execute(
+                        ImageRequest.Builder(platformContext)
+                            .data(target.url)
+                            .readerImageSizing(target.maxBitmapSize)
+                            .build(),
+                    )
+                    if (result is SuccessResult && result.image.width > 0 && result.image.height > 0) {
+                        currentOnDimensionsLoaded(target.imageIndex, result.image.width, result.image.height)
+                    }
+                }
             }
+    }
+}
+
+/**
+ * Shared paged-reader state lifecycle for single-page slices and dual-page spreads:
+ * initializes [PagerState], restores episode position on episode transitions (including page 0),
+ * reconciles scroll position when dynamic slices/spreads recompute, and persists reading progress.
+ */
+@Composable
+private fun <T> rememberPagedReaderItemsState(
+    episodeWrId: String?,
+    hasImages: Boolean,
+    lastReadPage: Int,
+    items: List<T>,
+    indexForTargetPage: (List<T>, Int) -> Int,
+    indexForAnchor: (List<T>, T) -> Int,
+    pageRangeForItem: (T) -> Pair<Int, Int>,
+    onSavePage: (page: Int, seenThroughPage: Int) -> Unit,
+): PagerState {
+    val currentItems by rememberUpdatedState(items)
+    val currentOnSavePage by rememberUpdatedState(onSavePage)
+    val initialPage = remember(episodeWrId) {
+        val idx = indexForTargetPage(items, lastReadPage)
+        if (idx >= 0) idx.coerceIn(0, (items.size - 1).coerceAtLeast(0)) else 0
+    }
+    val pagerState = rememberPagerState(
+        initialPage = initialPage,
+        pageCount = { items.size.coerceAtLeast(1) },
+    )
+
+    RestoreEpisodePositionEffect(
+        wrId = episodeWrId,
+        isReady = hasImages,
+        lastReadPage = lastReadPage,
+    ) { target ->
+        val idx = indexForTargetPage(currentItems, target)
+        if (idx in 0 until pagerState.pageCount && idx != pagerState.currentPage) {
+            pagerState.scrollToPage(idx)
         }
     }
+
+    val prevItemsRef = remember { RefHolder(items) }
+    LaunchedEffect(items) {
+        val prevItems = prevItemsRef.value
+        if (items != prevItems) {
+            val oldItem = prevItems.getOrNull(pagerState.currentPage)
+            if (oldItem != null) {
+                val newIdx = indexForAnchor(items, oldItem)
+                if (newIdx in 0 until pagerState.pageCount && newIdx != pagerState.currentPage) {
+                    pagerState.scrollToPage(newIdx)
+                }
+            }
+            prevItemsRef.value = items
+        }
+    }
+
+    LaunchedEffect(episodeWrId, hasImages, pagerState) {
+        if (!hasImages) return@LaunchedEffect
+        snapshotFlow {
+            currentItems.getOrNull(pagerState.currentPage)?.let(pageRangeForItem)
+        }
+            .distinctUntilChanged()
+            .collect { range ->
+                if (range != null) {
+                    currentOnSavePage(range.first, range.second)
+                }
+            }
+    }
+
+    return pagerState
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -185,13 +273,6 @@ fun SharedReaderPane(
     state: AppUiState,
     controller: SharedAppController,
     config: ReaderPlatformConfig,
-    zoomContainer: @Composable (
-        resetKey: Any?,
-        isActivePage: Boolean,
-        onTap: (Offset, IntSize) -> Unit,
-        onScaleChanged: (Float) -> Unit,
-        content: @Composable (scale: Float) -> Unit,
-    ) -> Unit,
     pagedModifier: @Composable (
         pagerState: PagerState,
         isR2L: Boolean,
@@ -199,7 +280,7 @@ fun SharedReaderPane(
         onAdvance: () -> Unit,
         onRetreat: () -> Unit,
     ) -> Modifier = { _, _, _, _, _ -> Modifier },
-    onRegisterNavActions: ((onAdvance: () -> Unit, onRetreat: () -> Unit) -> Unit)? = null,
+    onRegisterNavActions: ((onAdvance: (() -> Unit)?, onRetreat: (() -> Unit)?) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -232,7 +313,6 @@ fun SharedReaderPane(
                     state = state,
                     controller = controller,
                     config = config,
-                    zoomContainer = zoomContainer,
                     onRegisterNavActions = onRegisterNavActions,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -245,7 +325,6 @@ fun SharedReaderPane(
                     controller = controller,
                     config = config,
                     splitWidePages = state.effectiveViewMode == ViewMode.SPLIT,
-                    zoomContainer = zoomContainer,
                     pagedModifier = pagedModifier,
                     onRegisterNavActions = onRegisterNavActions,
                     modifier = Modifier.fillMaxSize(),
@@ -256,7 +335,6 @@ fun SharedReaderPane(
                     state = state,
                     controller = controller,
                     config = config,
-                    zoomContainer = zoomContainer,
                     pagedModifier = pagedModifier,
                     onRegisterNavActions = onRegisterNavActions,
                     modifier = Modifier.fillMaxSize(),
@@ -308,14 +386,7 @@ private fun SharedReaderScrollPane(
     state: AppUiState,
     controller: SharedAppController,
     config: ReaderPlatformConfig,
-    zoomContainer: @Composable (
-        resetKey: Any?,
-        isActivePage: Boolean,
-        onTap: (Offset, IntSize) -> Unit,
-        onScaleChanged: (Float) -> Unit,
-        content: @Composable (scale: Float) -> Unit,
-    ) -> Unit,
-    onRegisterNavActions: ((onAdvance: () -> Unit, onRetreat: () -> Unit) -> Unit)?,
+    onRegisterNavActions: ((onAdvance: (() -> Unit)?, onRetreat: (() -> Unit)?) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -373,31 +444,54 @@ private fun SharedReaderScrollPane(
             }
         }
 
-        LaunchedEffect(onAdvance, onRetreat) {
-            onRegisterNavActions?.invoke(onAdvance, onRetreat)
+        val currentOnRegisterNavActions by rememberUpdatedState(onRegisterNavActions)
+        DisposableEffect(onAdvance, onRetreat) {
+            currentOnRegisterNavActions?.invoke(onAdvance, onRetreat)
+            onDispose { currentOnRegisterNavActions?.invoke(null, null) }
         }
 
-        // Preserve reading position on the same page image and relative depth when tiling grows.
-        var scrollAnchor by remember { mutableStateOf<ReaderScrollAnchor?>(null) }
-        LaunchedEffect(listState, currentTiles) {
+        // Preserve reading position on the same page image and relative depth when tiling grows or resizes.
+        val scrollAnchorRef = remember(state.currentEpisode?.wrId) {
+            RefHolder<ReaderScrollAnchor?>(null)
+        }
+        LaunchedEffect(listState) {
             snapshotFlow { listState.firstVisibleItemIndex }
                 .distinctUntilChanged()
                 .collect { itemIndex ->
                     currentTiles.getOrNull(itemIndex)?.let { tile ->
-                        scrollAnchor = ReaderScrollAnchor(tile.imageIndex, tile.tileCount)
+                        scrollAnchorRef.value = ReaderScrollAnchor(
+                            imageIndex = tile.imageIndex,
+                            tileIndex = tile.tileIndex,
+                            tileCount = tile.tileCount,
+                        )
                     }
                 }
         }
         LaunchedEffect(tiles) {
-            val anchored = scrollAnchor ?: return@LaunchedEffect
+            val anchored = scrollAnchorRef.value ?: return@LaunchedEffect
             val firstItem = tiles.indexOfFirst { it.imageIndex >= anchored.imageIndex }
             if (firstItem < 0) return@LaunchedEffect
             val newTileCount = tiles[firstItem].tileCount
             if (newTileCount == anchored.tileCount) return@LaunchedEffect
             val visible = listState.layoutInfo.visibleItemsInfo.firstOrNull()
-            val depth = if (visible != null && visible.size > 0) visible.offset.toFloat() / visible.size else 0f
-            val target = firstItem + (depth * newTileCount).toInt().coerceIn(0, newTileCount - 1)
-            if (target != listState.firstVisibleItemIndex) listState.scrollToItem(target)
+            val scrolledPx = if (visible != null) {
+                (-visible.offset).coerceAtLeast(0)
+            } else {
+                listState.firstVisibleItemScrollOffset
+            }
+            val inTileFraction = if (visible != null && visible.size > 0) {
+                (scrolledPx.toFloat() / visible.size).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            val normalizedDepth = ((anchored.tileIndex + inTileFraction) / anchored.tileCount.coerceAtLeast(1))
+                .coerceIn(0f, 1f)
+            val targetTileIndex = (normalizedDepth * newTileCount).toInt().coerceIn(0, newTileCount - 1)
+            val target = firstItem + targetTileIndex
+            scrollAnchorRef.value = ReaderScrollAnchor(anchored.imageIndex, targetTileIndex, newTileCount)
+            if (target != listState.firstVisibleItemIndex) {
+                listState.scrollToItem(target)
+            }
         }
 
         RestoreEpisodePositionEffect(
@@ -405,40 +499,41 @@ private fun SharedReaderScrollPane(
             isReady = tiles.isNotEmpty(),
             lastReadPage = state.currentEpisode?.lastReadPage ?: 0,
         ) { target ->
-            if (target > 0) {
-                val targetItem = currentTiles.indexOfFirst { it.imageIndex >= target }.coerceAtLeast(0)
-                if (targetItem != listState.firstVisibleItemIndex) {
-                    listState.scrollToItem(targetItem)
+            val targetItem = currentTiles.indexOfFirst { it.imageIndex >= target }.coerceAtLeast(0)
+            if (targetItem != listState.firstVisibleItemIndex) {
+                listState.scrollToItem(targetItem)
+            }
+        }
+
+        LaunchedEffect(state.currentEpisode?.wrId, tiles.isNotEmpty(), listState) {
+            if (tiles.isEmpty()) return@LaunchedEffect
+            snapshotFlow { currentTiles.getOrNull(listState.firstVisibleItemIndex)?.imageIndex ?: 0 }
+                .distinctUntilChanged()
+                .collect { imageIndex ->
+                    controller.savePage(imageIndex)
                 }
-            }
         }
 
-        val currentImageIndex by remember(listState) {
-            derivedStateOf {
-                currentTiles.getOrNull(listState.firstVisibleItemIndex)?.imageIndex ?: 0
-            }
-        }
-        LaunchedEffect(state.currentEpisode?.wrId, currentImageIndex, tiles.isNotEmpty()) {
-            if (tiles.isNotEmpty()) {
-                controller.savePage(currentImageIndex)
-            }
-        }
-
-        val currentRangeText = remember(currentImageIndex, totalImages) {
-            if (totalImages > 0) "${(currentImageIndex + 1).coerceAtMost(totalImages)} / $totalImages" else ""
+        LaunchedEffect(listState) {
+            snapshotFlow { listState.isScrollInProgress }
+                .distinctUntilChanged()
+                .collect { scrolling ->
+                    if (scrolling) {
+                        controlsVisible = false
+                    }
+                }
         }
 
-        LaunchedEffect(listState.isScrollInProgress) {
-            if (listState.isScrollInProgress) {
-                controlsVisible = false
-            }
+        val toggleControls = remember {
+            { _: Offset, _: IntSize -> controlsVisible = !controlsVisible }
         }
 
-        zoomContainer(
-            state.currentEpisode?.wrId,
-            state.readerImages.isNotEmpty(),
-            { _, _ -> controlsVisible = !controlsVisible },
-            {},
+        ZoomableBox(
+            modifier = Modifier.fillMaxSize(),
+            resetKey = state.currentEpisode?.wrId,
+            trackpadPinchEnabled = state.readerImages.isNotEmpty(),
+            allowVerticalOverflowScroll = true,
+            onTap = toggleControls,
         ) {
             LazyColumn(
                 state = listState,
@@ -462,12 +557,15 @@ private fun SharedReaderScrollPane(
                         url = imageUrl,
                         maxBitmapSize = readerMaxBitmapSize,
                         tile = tile,
+                        refreshEpoch = state.refreshEpoch,
                         contentDescription = strings.labelPageNumber(tile.imageIndex + 1),
                         contentScale = ContentScale.FillWidth,
                         modifier = itemModifier,
                         minPlaceholderHeight = config.scrollPlaceholderMinHeight,
                         onDimensionsLoaded = { w, h ->
-                            controller.recordImageAspectRatio(tile.imageIndex, w, h * tile.tileCount)
+                            if (tile.tileCount <= 1 || state.imageAspectRatios[tile.imageIndex] == null) {
+                                controller.recordImageAspectRatio(tile.imageIndex, w, h * tile.tileCount)
+                            }
                         },
                         onRefreshEpisode = controller::refreshReaderImages,
                     )
@@ -483,23 +581,55 @@ private fun SharedReaderScrollPane(
             }
         }
 
-        var pageJumpJob by remember { mutableStateOf<Job?>(null) }
+        val pageJumpJobRef = remember { RefHolder<Job?>(null) }
 
-        SharedReaderOverlayControls(
+        SharedReaderScrollOverlay(
             state = state,
             controller = controller,
             config = config,
             controlsVisible = controlsVisible,
-            currentRangeText = currentRangeText,
-            currentPage = (currentImageIndex + 1).coerceIn(1, totalImages.coerceAtLeast(1)),
-            maxPages = totalImages,
+            listState = listState,
+            tiles = tiles,
+            totalImages = totalImages,
             onPageChange = { targetPage ->
                 val pageIdx = (targetPage - 1).coerceIn(0, (totalImages - 1).coerceAtLeast(0))
-                pageJumpJob?.cancel()
-                pageJumpJob = scope.launch { listState.scrollToItem(firstItemOfImage(pageIdx)) }
+                pageJumpJobRef.value?.cancel()
+                pageJumpJobRef.value = scope.launch { listState.scrollToItem(firstItemOfImage(pageIdx)) }
             },
         )
     }
+}
+
+@Composable
+private fun BoxScope.SharedReaderScrollOverlay(
+    state: AppUiState,
+    controller: SharedAppController,
+    config: ReaderPlatformConfig,
+    controlsVisible: Boolean,
+    listState: LazyListState,
+    tiles: List<ImageTile>,
+    totalImages: Int,
+    onPageChange: (Int) -> Unit,
+) {
+    val currentTiles by rememberUpdatedState(tiles)
+    val currentImageIndex by remember(listState) {
+        derivedStateOf {
+            currentTiles.getOrNull(listState.firstVisibleItemIndex)?.imageIndex ?: 0
+        }
+    }
+    val currentRangeText = remember(currentImageIndex, totalImages) {
+        if (totalImages > 0) "${(currentImageIndex + 1).coerceAtMost(totalImages)} / $totalImages" else ""
+    }
+    SharedReaderOverlayControls(
+        state = state,
+        controller = controller,
+        config = config,
+        controlsVisible = controlsVisible,
+        currentRangeText = currentRangeText,
+        currentPage = (currentImageIndex + 1).coerceIn(1, totalImages.coerceAtLeast(1)),
+        maxPages = totalImages,
+        onPageChange = onPageChange,
+    )
 }
 
 @Composable
@@ -509,7 +639,7 @@ private fun SharedReaderPagedLayout(
     config: ReaderPlatformConfig,
     pagerState: PagerState,
     isR2L: Boolean,
-    currentRangeText: String,
+    rangeTextForZeroBasedPage: (Int) -> String,
     rangeTextForPage: ((Int) -> String)? = null,
     pagedModifier: @Composable (
         pagerState: PagerState,
@@ -518,34 +648,48 @@ private fun SharedReaderPagedLayout(
         onAdvance: () -> Unit,
         onRetreat: () -> Unit,
     ) -> Modifier,
-    onRegisterNavActions: ((onAdvance: () -> Unit, onRetreat: () -> Unit) -> Unit)?,
+    onRegisterNavActions: ((onAdvance: (() -> Unit)?, onRetreat: (() -> Unit)?) -> Unit)?,
     modifier: Modifier = Modifier,
-    content: @Composable (page: Int, handleTap: (Offset, IntSize) -> Unit, onScaleChanged: (Float) -> Unit) -> Unit,
+    content: @Composable (
+        page: Int,
+        isActivePage: Boolean,
+        handleTap: (Offset, IntSize) -> Unit,
+        onScaleChanged: (Float) -> Unit,
+    ) -> Unit,
 ) {
     val strings = LocalStrings.current
     val scope = rememberCoroutineScope()
     var controlsVisible by remember { mutableStateOf(false) }
     var nextPromptVisible by remember { mutableStateOf(false) }
     var prevPromptVisible by remember { mutableStateOf(false) }
-    var promptJob by remember { mutableStateOf<Job?>(null) }
+    val promptJobRef = remember { RefHolder<Job?>(null) }
     var isCurrentPageZoomed by remember { mutableStateOf(false) }
 
-    LaunchedEffect(state.currentEpisode?.wrId, pagerState.currentPage) {
-        nextPromptVisible = false
-        prevPromptVisible = false
-        isCurrentPageZoomed = false
+    LaunchedEffect(state.currentEpisode?.wrId, pagerState) {
+        snapshotFlow { pagerState.currentPage }
+            .distinctUntilChanged()
+            .collect {
+                nextPromptVisible = false
+                prevPromptVisible = false
+                isCurrentPageZoomed = false
+            }
     }
 
-    LaunchedEffect(pagerState.isScrollInProgress) {
-        if (pagerState.isScrollInProgress) {
-            controlsVisible = false
-        }
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { scrolling ->
+                if (scrolling) {
+                    controlsVisible = false
+                }
+            }
     }
 
     val currentIsR2L by rememberUpdatedState(isR2L)
     val currentNextPromptVisible by rememberUpdatedState(nextPromptVisible)
     val currentPrevPromptVisible by rememberUpdatedState(prevPromptVisible)
     val currentState by rememberUpdatedState(state)
+    val currentRespectTapZone by rememberUpdatedState(config.respectTapZonePreference)
 
     val navigate: (ReaderDomain.BoundaryDirection) -> Unit = remember(pagerState, scope) {
         { direction ->
@@ -571,8 +715,8 @@ private fun SharedReaderPagedLayout(
                     val isAdvance = direction == ReaderDomain.BoundaryDirection.ADVANCE
                     nextPromptVisible = isAdvance
                     prevPromptVisible = !isAdvance
-                    promptJob?.cancel()
-                    promptJob = scope.launch {
+                    promptJobRef.value?.cancel()
+                    promptJobRef.value = scope.launch {
                         delay(3000)
                         if (isAdvance) nextPromptVisible = false else prevPromptVisible = false
                     }
@@ -596,29 +740,33 @@ private fun SharedReaderPagedLayout(
     val onAdvance: () -> Unit = remember(navigate) { { navigate(ReaderDomain.BoundaryDirection.ADVANCE) } }
     val onRetreat: () -> Unit = remember(navigate) { { navigate(ReaderDomain.BoundaryDirection.RETREAT) } }
 
-    LaunchedEffect(onAdvance, onRetreat) {
-        onRegisterNavActions?.invoke(onAdvance, onRetreat)
+    val currentOnRegisterNavActions by rememberUpdatedState(onRegisterNavActions)
+    DisposableEffect(onAdvance, onRetreat) {
+        currentOnRegisterNavActions?.invoke(onAdvance, onRetreat)
+        onDispose { currentOnRegisterNavActions?.invoke(null, null) }
     }
 
-    val handleTap: (Offset, IntSize) -> Unit = { tapOffset, size ->
-        val tapX = tapOffset.x
-        val width = size.width.toFloat()
-        val isNextOnLeft = if (config.respectTapZonePreference) {
-            when (currentState.pageTapZone) {
-                PageTapZone.FOLLOW_DIRECTION -> currentIsR2L
-                PageTapZone.LEFT_NEXT -> true
-                PageTapZone.RIGHT_NEXT -> false
+    val handleTap: (Offset, IntSize) -> Unit = remember(onAdvance, onRetreat) {
+        { tapOffset, size ->
+            val tapX = tapOffset.x
+            val width = size.width.toFloat()
+            val isNextOnLeft = if (currentRespectTapZone) {
+                when (currentState.pageTapZone) {
+                    PageTapZone.FOLLOW_DIRECTION -> currentIsR2L
+                    PageTapZone.LEFT_NEXT -> true
+                    PageTapZone.RIGHT_NEXT -> false
+                }
+            } else {
+                currentIsR2L
             }
-        } else {
-            currentIsR2L
-        }
-        when {
-            tapX < width * TAP_EDGE_FRACTION -> if (isNextOnLeft) onAdvance() else onRetreat()
-            tapX > width * (1f - TAP_EDGE_FRACTION) -> if (isNextOnLeft) onRetreat() else onAdvance()
-            else -> {
-                controlsVisible = !controlsVisible
-                nextPromptVisible = false
-                prevPromptVisible = false
+            when {
+                tapX < width * TAP_EDGE_FRACTION -> if (isNextOnLeft) onAdvance() else onRetreat()
+                tapX > width * (1f - TAP_EDGE_FRACTION) -> if (isNextOnLeft) onRetreat() else onAdvance()
+                else -> {
+                    controlsVisible = !controlsVisible
+                    nextPromptVisible = false
+                    prevPromptVisible = false
+                }
             }
         }
     }
@@ -642,11 +790,17 @@ private fun SharedReaderPagedLayout(
             ),
             modifier = Modifier.fillMaxSize(),
         ) { page ->
-            content(page, handleTap) { scale ->
-                if (page == pagerState.currentPage) {
-                    isCurrentPageZoomed = scale > 1.05f
+            val isActivePage by remember(pagerState, page) {
+                derivedStateOf { page == pagerState.currentPage }
+            }
+            val onScaleChanged = remember(pagerState, page) {
+                { scale: Float ->
+                    if (page == pagerState.currentPage) {
+                        isCurrentPageZoomed = scale > 1.05f
+                    }
                 }
             }
+            content(page, isActivePage, handleTap, onScaleChanged)
         }
 
         EpisodeBoundaryPrompt(
@@ -677,24 +831,48 @@ private fun SharedReaderPagedLayout(
             },
         )
 
-        var pageJumpJob by remember { mutableStateOf<Job?>(null) }
+        val pageJumpJobRef = remember { RefHolder<Job?>(null) }
 
-        SharedReaderOverlayControls(
+        SharedReaderPagedOverlay(
             state = state,
             controller = controller,
             config = config,
             controlsVisible = controlsVisible,
-            currentRangeText = currentRangeText,
+            pagerState = pagerState,
+            rangeTextForZeroBasedPage = rangeTextForZeroBasedPage,
             rangeTextForPage = rangeTextForPage,
-            currentPage = pagerState.currentPage + 1,
-            maxPages = pagerState.pageCount,
             onPageChange = { targetPage ->
                 val pageIdx = (targetPage - 1).coerceIn(0, (pagerState.pageCount - 1).coerceAtLeast(0))
-                pageJumpJob?.cancel()
-                pageJumpJob = scope.launch { pagerState.scrollToPage(pageIdx) }
+                pageJumpJobRef.value?.cancel()
+                pageJumpJobRef.value = scope.launch { pagerState.scrollToPage(pageIdx) }
             },
         )
     }
+}
+
+@Composable
+private fun BoxScope.SharedReaderPagedOverlay(
+    state: AppUiState,
+    controller: SharedAppController,
+    config: ReaderPlatformConfig,
+    controlsVisible: Boolean,
+    pagerState: PagerState,
+    rangeTextForZeroBasedPage: (Int) -> String,
+    rangeTextForPage: ((Int) -> String)?,
+    onPageChange: (Int) -> Unit,
+) {
+    val currentPageIndex = pagerState.currentPage
+    SharedReaderOverlayControls(
+        state = state,
+        controller = controller,
+        config = config,
+        controlsVisible = controlsVisible,
+        currentRangeText = rangeTextForZeroBasedPage(currentPageIndex),
+        rangeTextForPage = rangeTextForPage,
+        currentPage = currentPageIndex + 1,
+        maxPages = pagerState.pageCount,
+        onPageChange = onPageChange,
+    )
 }
 
 @Composable
@@ -703,13 +881,6 @@ private fun SharedReaderSinglePagePane(
     controller: SharedAppController,
     config: ReaderPlatformConfig,
     splitWidePages: Boolean,
-    zoomContainer: @Composable (
-        resetKey: Any?,
-        isActivePage: Boolean,
-        onTap: (Offset, IntSize) -> Unit,
-        onScaleChanged: (Float) -> Unit,
-        content: @Composable (scale: Float) -> Unit,
-    ) -> Unit,
     pagedModifier: @Composable (
         pagerState: PagerState,
         isR2L: Boolean,
@@ -717,7 +888,7 @@ private fun SharedReaderSinglePagePane(
         onAdvance: () -> Unit,
         onRetreat: () -> Unit,
     ) -> Modifier,
-    onRegisterNavActions: ((onAdvance: () -> Unit, onRetreat: () -> Unit) -> Unit)?,
+    onRegisterNavActions: ((onAdvance: (() -> Unit)?, onRetreat: (() -> Unit)?) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -728,53 +899,20 @@ private fun SharedReaderSinglePagePane(
         buildSinglePageSlices(state.readerImages.size, sliceAspectRatios, effectiveSplitMode, state.readDirection)
     }
     val currentSlices by rememberUpdatedState(slices)
-    val initialPage = remember(state.currentEpisode?.wrId) {
-        val targetPage = state.currentEpisode?.lastReadPage ?: 0
-        val idx = slices.indexOfFirst { it.imageIndex >= targetPage }
-        if (idx >= 0) idx.coerceIn(0, (slices.size - 1).coerceAtLeast(0)) else 0
-    }
-    val pagerState = rememberPagerState(
-        initialPage = initialPage,
-        pageCount = { slices.size.coerceAtLeast(1) },
-    )
-
-    RestoreEpisodePositionEffect(
-        wrId = state.currentEpisode?.wrId,
-        isReady = state.readerImages.isNotEmpty(),
+    val pagerState = rememberPagedReaderItemsState(
+        episodeWrId = state.currentEpisode?.wrId,
+        hasImages = state.readerImages.isNotEmpty(),
         lastReadPage = state.currentEpisode?.lastReadPage ?: 0,
-    ) { target ->
-        val idx = currentSlices.indexOfFirst { it.imageIndex >= target }
-        if (idx in 0 until pagerState.pageCount && idx != pagerState.currentPage) {
-            pagerState.scrollToPage(idx)
-        }
-    }
-
-    var prevSlices by remember { mutableStateOf(slices) }
-    LaunchedEffect(slices) {
-        if (slices != prevSlices) {
-            val oldSlice = prevSlices.getOrNull(pagerState.currentPage)
-            if (oldSlice != null) {
-                val activeImage = oldSlice.imageIndex
-                val newIdx = slices.indexOfFirst { it.imageIndex == activeImage && it.half == oldSlice.half }
-                    .takeIf { it >= 0 }
-                    ?: slices.indexOfFirst { it.imageIndex == activeImage }
-                if (newIdx in 0 until pagerState.pageCount && newIdx != pagerState.currentPage) {
-                    pagerState.scrollToPage(newIdx)
-                }
-            }
-            prevSlices = slices
-        }
-    }
-
-    val currentImageIndex by remember(pagerState) {
-        derivedStateOf { currentSlices.getOrNull(pagerState.currentPage)?.imageIndex }
-    }
-    LaunchedEffect(state.currentEpisode?.wrId, currentImageIndex, state.readerImages.isNotEmpty()) {
-        val imageIndex = currentImageIndex
-        if (state.readerImages.isNotEmpty() && imageIndex != null) {
-            controller.savePage(imageIndex)
-        }
-    }
+        items = slices,
+        indexForTargetPage = { list, target -> list.indexOfFirst { it.imageIndex >= target } },
+        indexForAnchor = { list, oldSlice ->
+            list.indexOfFirst { it.imageIndex == oldSlice.imageIndex && it.half == oldSlice.half }
+                .takeIf { it >= 0 }
+                ?: list.indexOfFirst { it.imageIndex == oldSlice.imageIndex }
+        },
+        pageRangeForItem = { it.imageIndex to it.imageIndex },
+        onSavePage = { page, _ -> controller.savePage(page) },
+    )
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val readerMaxBitmapSize = rememberReaderMaxBitmapSize(
@@ -783,13 +921,15 @@ private fun SharedReaderSinglePagePane(
             isSplitSpread = splitWidePages,
         )
         PreloadReaderImagesEffect(
-            currentPage = pagerState.currentPage,
+            pagerState = pagerState,
             readerImages = state.readerImages,
             sizeKey = readerMaxBitmapSize,
-            currentPageReady = currentImageIndex?.let { state.imageAspectRatios.containsKey(it) } == true,
-            resolveTargets = {
+            isPageReady = { page ->
+                currentSlices.getOrNull(page)?.imageIndex?.let { state.imageAspectRatios.containsKey(it) } == true
+            },
+            resolveTargets = { page ->
                 SINGLE_PRELOAD_OFFSETS.mapNotNull { offset ->
-                    val nextSlice = currentSlices.getOrNull(pagerState.currentPage + offset) ?: return@mapNotNull null
+                    val nextSlice = currentSlices.getOrNull(page + offset) ?: return@mapNotNull null
                     val url = state.readerImages.getOrNull(nextSlice.imageIndex) ?: return@mapNotNull null
                     PreloadTarget(nextSlice.imageIndex, url, readerMaxBitmapSize)
                 }
@@ -803,26 +943,28 @@ private fun SharedReaderSinglePagePane(
             config = config,
             pagerState = pagerState,
             isR2L = isR2L,
-            currentRangeText = "${pagerState.currentPage + 1} / ${pagerState.pageCount}",
+            rangeTextForZeroBasedPage = { page -> "${page + 1} / ${pagerState.pageCount}" },
             pagedModifier = pagedModifier,
             onRegisterNavActions = onRegisterNavActions,
             modifier = Modifier.fillMaxSize(),
-        ) { page, handleTap, onScaleChanged ->
+        ) { page, isActivePage, handleTap, onScaleChanged ->
             val slice = slices.getOrNull(page)
             val imageUrl = slice?.let { state.readerImages.getOrNull(it.imageIndex) }
             val half = slice?.half ?: ImageHalf.FULL
 
-            zoomContainer(
-                page,
-                state.readerImages.isNotEmpty() && page == pagerState.currentPage,
-                handleTap,
-                onScaleChanged,
+            ZoomableBox(
+                modifier = Modifier.fillMaxSize(),
+                resetKey = page,
+                trackpadPinchEnabled = state.readerImages.isNotEmpty() && isActivePage,
+                onTap = handleTap,
+                onScaleChanged = onScaleChanged,
             ) {
                 if (imageUrl != null) {
                     ReaderImage(
                         url = imageUrl,
                         maxBitmapSize = readerMaxBitmapSize,
                         half = half,
+                        refreshEpoch = state.refreshEpoch,
                         contentDescription = strings.labelPageNumber(page + 1),
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize(),
@@ -842,13 +984,6 @@ private fun SharedReaderDualPagePane(
     state: AppUiState,
     controller: SharedAppController,
     config: ReaderPlatformConfig,
-    zoomContainer: @Composable (
-        resetKey: Any?,
-        isActivePage: Boolean,
-        onTap: (Offset, IntSize) -> Unit,
-        onScaleChanged: (Float) -> Unit,
-        content: @Composable (scale: Float) -> Unit,
-    ) -> Unit,
     pagedModifier: @Composable (
         pagerState: PagerState,
         isR2L: Boolean,
@@ -856,7 +991,7 @@ private fun SharedReaderDualPagePane(
         onAdvance: () -> Unit,
         onRetreat: () -> Unit,
     ) -> Modifier,
-    onRegisterNavActions: ((onAdvance: () -> Unit, onRetreat: () -> Unit) -> Unit)?,
+    onRegisterNavActions: ((onAdvance: (() -> Unit)?, onRetreat: (() -> Unit)?) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -865,77 +1000,39 @@ private fun SharedReaderDualPagePane(
         buildDualSpreads(state.readerImages.size, state.imageAspectRatios)
     }
     val currentSpreads by rememberUpdatedState(spreads)
-    val initialSpread = remember(state.currentEpisode?.wrId) {
-        val target = state.currentEpisode?.lastReadPage ?: 0
-        val found = spreads.indexOfFirst { spread ->
-            when (spread) {
-                is DualSpread.Single -> spread.index >= target
-                is DualSpread.Dual -> spread.secondIndex >= target
-            }
-        }
-        if (found >= 0) found.coerceIn(0, (spreads.size - 1).coerceAtLeast(0)) else 0
-    }
-    val pagerState = rememberPagerState(
-        initialPage = initialSpread,
-        pageCount = { spreads.size.coerceAtLeast(1) },
-    )
-
-    val currentSpreadPageRange by remember(pagerState) {
-        derivedStateOf {
-            when (val spread = currentSpreads.getOrNull(pagerState.currentPage)) {
-                is DualSpread.Single -> spread.index to spread.index
-                is DualSpread.Dual -> spread.firstIndex to spread.secondIndex
-                null -> null
-            }
-        }
-    }
-    LaunchedEffect(state.currentEpisode?.wrId, currentSpreadPageRange, state.readerImages.isNotEmpty()) {
-        val range = currentSpreadPageRange
-        if (state.readerImages.isNotEmpty() && range != null) {
-            controller.savePage(range.first, seenThroughPage = range.second)
-        }
-    }
-
-    RestoreEpisodePositionEffect(
-        wrId = state.currentEpisode?.wrId,
-        isReady = state.readerImages.isNotEmpty(),
+    val pagerState = rememberPagedReaderItemsState(
+        episodeWrId = state.currentEpisode?.wrId,
+        hasImages = state.readerImages.isNotEmpty(),
         lastReadPage = state.currentEpisode?.lastReadPage ?: 0,
-    ) { target ->
-        if (target > 0) {
-            val idx = currentSpreads.indexOfFirst { spread ->
+        items = spreads,
+        indexForTargetPage = { list, target ->
+            list.indexOfFirst { spread ->
                 when (spread) {
                     is DualSpread.Single -> spread.index >= target
                     is DualSpread.Dual -> spread.secondIndex >= target
                 }
             }
-            if (idx in 0 until pagerState.pageCount && idx != pagerState.currentPage) {
-                pagerState.scrollToPage(idx)
+        },
+        indexForAnchor = { list, oldSpread ->
+            val activeImage = when (oldSpread) {
+                is DualSpread.Single -> oldSpread.index
+                is DualSpread.Dual -> oldSpread.firstIndex
             }
-        }
-    }
-
-    var prevSpreads by remember { mutableStateOf(spreads) }
-    LaunchedEffect(spreads) {
-        if (spreads != prevSpreads) {
-            val oldSpread = prevSpreads.getOrNull(pagerState.currentPage)
-            if (oldSpread != null) {
-                val activeImage = when (oldSpread) {
-                    is DualSpread.Single -> oldSpread.index
-                    is DualSpread.Dual -> oldSpread.firstIndex
-                }
-                val newIdx = spreads.indexOfFirst { spread ->
-                    when (spread) {
-                        is DualSpread.Single -> spread.index == activeImage
-                        is DualSpread.Dual -> spread.firstIndex == activeImage || spread.secondIndex == activeImage
-                    }
-                }
-                if (newIdx in 0 until pagerState.pageCount && newIdx != pagerState.currentPage) {
-                    pagerState.scrollToPage(newIdx)
+            list.indexOfFirst { spread ->
+                when (spread) {
+                    is DualSpread.Single -> spread.index == activeImage
+                    is DualSpread.Dual -> spread.firstIndex == activeImage || spread.secondIndex == activeImage
                 }
             }
-            prevSpreads = spreads
-        }
-    }
+        },
+        pageRangeForItem = { spread ->
+            when (spread) {
+                is DualSpread.Single -> spread.index to spread.index
+                is DualSpread.Dual -> spread.firstIndex to spread.secondIndex
+            }
+        },
+        onSavePage = { page, seenThrough -> controller.savePage(page, seenThroughPage = seenThrough) },
+    )
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val readerMaxBitmapSize = rememberReaderMaxBitmapSize(constraints.maxWidth, constraints.maxHeight)
@@ -943,21 +1040,21 @@ private fun SharedReaderDualPagePane(
             (constraints.maxWidth / 2).coerceAtLeast(1),
             constraints.maxHeight,
         )
-        val currentSpreadObj = spreads.getOrNull(pagerState.currentPage)
-        val currentSpreadReady = when (currentSpreadObj) {
-            is DualSpread.Single -> state.imageAspectRatios.containsKey(currentSpreadObj.index)
-            is DualSpread.Dual -> state.imageAspectRatios.containsKey(currentSpreadObj.firstIndex) &&
-                state.imageAspectRatios.containsKey(currentSpreadObj.secondIndex)
-            null -> false
-        }
         PreloadReaderImagesEffect(
-            currentPage = pagerState.currentPage,
+            pagerState = pagerState,
             readerImages = state.readerImages,
             sizeKey = readerMaxBitmapSize to dualHalfMaxBitmapSize,
-            currentPageReady = currentSpreadReady,
-            resolveTargets = {
+            isPageReady = { page ->
+                when (val spread = currentSpreads.getOrNull(page)) {
+                    is DualSpread.Single -> state.imageAspectRatios.containsKey(spread.index)
+                    is DualSpread.Dual -> state.imageAspectRatios.containsKey(spread.firstIndex) &&
+                        state.imageAspectRatios.containsKey(spread.secondIndex)
+                    null -> false
+                }
+            },
+            resolveTargets = { page ->
                 DUAL_PRELOAD_OFFSETS.flatMap { offset ->
-                    when (val nextSpread = currentSpreads.getOrNull(pagerState.currentPage + offset)) {
+                    when (val nextSpread = currentSpreads.getOrNull(page + offset)) {
                         is DualSpread.Single -> listOfNotNull(
                             state.readerImages.getOrNull(nextSpread.index)?.let { url ->
                                 val targetSize = if (ReaderDomain.isWideSpreadRatio(state.imageAspectRatios[nextSpread.index])) {
@@ -983,29 +1080,28 @@ private fun SharedReaderDualPagePane(
             onDimensionsLoaded = controller::recordImageAspectRatio,
         )
 
-        val currentRangeText = remember(currentSpreadObj, state.readerImages.size, isR2L) {
-            formatDualSpreadRangeText(currentSpreadObj, state.readerImages.size, isR2L)
-        }
-
         SharedReaderPagedLayout(
             state = state,
             controller = controller,
             config = config,
             pagerState = pagerState,
             isR2L = isR2L,
-            currentRangeText = currentRangeText,
+            rangeTextForZeroBasedPage = { spreadIdx ->
+                formatDualSpreadRangeText(currentSpreads.getOrNull(spreadIdx), state.readerImages.size, isR2L)
+            },
             rangeTextForPage = { page ->
                 formatDualSpreadRangeText(currentSpreads.getOrNull(page - 1), state.readerImages.size, isR2L)
             },
             pagedModifier = pagedModifier,
             onRegisterNavActions = onRegisterNavActions,
             modifier = Modifier.fillMaxSize(),
-        ) { spreadIdx, handleTap, onScaleChanged ->
-            zoomContainer(
-                spreadIdx,
-                state.readerImages.isNotEmpty() && spreadIdx == pagerState.currentPage,
-                handleTap,
-                onScaleChanged,
+        ) { spreadIdx, isActivePage, handleTap, onScaleChanged ->
+            ZoomableBox(
+                modifier = Modifier.fillMaxSize(),
+                resetKey = spreadIdx,
+                trackpadPinchEnabled = state.readerImages.isNotEmpty() && isActivePage,
+                onTap = handleTap,
+                onScaleChanged = onScaleChanged,
             ) {
                 when (val spread = spreads.getOrNull(spreadIdx)) {
                     is DualSpread.Single -> {
@@ -1021,6 +1117,7 @@ private fun SharedReaderDualPagePane(
                                     ReaderImage(
                                         url = url,
                                         maxBitmapSize = readerMaxBitmapSize,
+                                        refreshEpoch = state.refreshEpoch,
                                         contentDescription = strings.labelPageNumber(spread.index + 1),
                                         contentScale = ContentScale.Fit,
                                         alignment = Alignment.Center,
@@ -1044,6 +1141,7 @@ private fun SharedReaderDualPagePane(
                                         imageIndex = spread.index,
                                         url = url,
                                         maxBitmapSize = dualHalfMaxBitmapSize,
+                                        refreshEpoch = state.refreshEpoch,
                                         alignment = Alignment.CenterStart,
                                         contentDescription = strings.labelPageNumber(spread.index + 1),
                                         onDimensionsLoaded = controller::recordImageAspectRatio,
@@ -1054,6 +1152,7 @@ private fun SharedReaderDualPagePane(
                                         imageIndex = spread.index,
                                         url = url,
                                         maxBitmapSize = dualHalfMaxBitmapSize,
+                                        refreshEpoch = state.refreshEpoch,
                                         alignment = Alignment.CenterEnd,
                                         contentDescription = strings.labelPageNumber(spread.index + 1),
                                         onDimensionsLoaded = controller::recordImageAspectRatio,
@@ -1077,6 +1176,7 @@ private fun SharedReaderDualPagePane(
                                 imageIndex = leftIndex,
                                 url = state.readerImages.getOrNull(leftIndex),
                                 maxBitmapSize = dualHalfMaxBitmapSize,
+                                refreshEpoch = state.refreshEpoch,
                                 alignment = Alignment.CenterEnd,
                                 contentDescription = strings.labelPageNumber(leftIndex + 1),
                                 onDimensionsLoaded = controller::recordImageAspectRatio,
@@ -1086,6 +1186,7 @@ private fun SharedReaderDualPagePane(
                                 imageIndex = rightIndex,
                                 url = state.readerImages.getOrNull(rightIndex),
                                 maxBitmapSize = dualHalfMaxBitmapSize,
+                                refreshEpoch = state.refreshEpoch,
                                 alignment = Alignment.CenterStart,
                                 contentDescription = strings.labelPageNumber(rightIndex + 1),
                                 onDimensionsLoaded = controller::recordImageAspectRatio,
@@ -1105,6 +1206,7 @@ private fun RowScope.DualPageSlot(
     imageIndex: Int,
     url: String?,
     maxBitmapSize: CoilSize,
+    refreshEpoch: Long,
     alignment: Alignment,
     contentDescription: String,
     onDimensionsLoaded: (index: Int, width: Int, height: Int) -> Unit,
@@ -1120,6 +1222,7 @@ private fun RowScope.DualPageSlot(
             ReaderImage(
                 url = url,
                 maxBitmapSize = maxBitmapSize,
+                refreshEpoch = refreshEpoch,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Fit,
                 alignment = alignment,
@@ -1227,7 +1330,6 @@ private fun SharedReaderBottomBar(
     modifier: Modifier = Modifier,
     rangeTextForPage: ((Int) -> String)? = null,
 ) {
-    val strings = LocalStrings.current
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
@@ -1271,42 +1373,17 @@ private fun SharedReaderBottomBar(
                 )
             }
         }
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        ReaderEpisodeActionRow(
+            hasPrevEpisode = hasPrevEpisode,
+            hasNextEpisode = hasNextEpisode,
+            showIcons = config.showBottomBarIcons,
+            onPrev = onPrevEp,
+            onClose = onClose,
+            onNext = onNextEp,
             modifier = Modifier
                 .fillMaxWidth(config.bottomBarWidthFraction)
                 .padding(top = 2.dp),
-        ) {
-            AppSecondaryButton(
-                onClick = onPrevEp,
-                enabled = hasPrevEpisode,
-                modifier = Modifier.weight(1f),
-            ) {
-                if (config.showBottomBarIcons) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(AppTheme.dimens.buttonIconSize))
-                    Spacer(Modifier.width(6.dp))
-                }
-                Text(strings.actionPrevEpisode)
-            }
-            AppPrimaryButton(
-                onClick = onClose,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(strings.actionEpisodeList)
-            }
-            AppSecondaryButton(
-                onClick = onNextEp,
-                enabled = hasNextEpisode,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(strings.actionNextEpisode)
-                if (config.showBottomBarIcons) {
-                    Spacer(Modifier.width(6.dp))
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(AppTheme.dimens.buttonIconSize))
-                }
-            }
-        }
+        )
     }
 }
 
@@ -1331,30 +1408,68 @@ private fun SharedReaderFooter(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(bottom = 12.dp),
         )
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        ReaderEpisodeActionRow(
+            hasPrevEpisode = state.hasPrevEpisode,
+            hasNextEpisode = state.hasNextEpisode,
+            showIcons = false,
+            onPrev = onPrev,
+            onClose = onClose,
+            onNext = onNext,
             modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun ReaderEpisodeActionRow(
+    hasPrevEpisode: Boolean,
+    hasNextEpisode: Boolean,
+    showIcons: Boolean,
+    onPrev: () -> Unit,
+    onClose: () -> Unit,
+    onNext: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val strings = LocalStrings.current
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier,
+    ) {
+        AppSecondaryButton(
+            onClick = onPrev,
+            enabled = hasPrevEpisode,
+            modifier = Modifier.weight(1f),
         ) {
-            AppSecondaryButton(
-                onClick = onPrev,
-                enabled = state.hasPrevEpisode,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(strings.actionPrevEpisode)
+            if (showIcons) {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = null,
+                    modifier = Modifier.size(AppTheme.dimens.buttonIconSize),
+                )
+                Spacer(Modifier.width(6.dp))
             }
-            AppPrimaryButton(
-                onClick = onClose,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(strings.actionEpisodeList)
-            }
-            AppSecondaryButton(
-                onClick = onNext,
-                enabled = state.hasNextEpisode,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(strings.actionNextEpisode)
+            Text(strings.actionPrevEpisode)
+        }
+        AppPrimaryButton(
+            onClick = onClose,
+            modifier = Modifier.weight(1f),
+        ) {
+            Text(strings.actionEpisodeList)
+        }
+        AppSecondaryButton(
+            onClick = onNext,
+            enabled = hasNextEpisode,
+            modifier = Modifier.weight(1f),
+        ) {
+            Text(strings.actionNextEpisode)
+            if (showIcons) {
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = null,
+                    modifier = Modifier.size(AppTheme.dimens.buttonIconSize),
+                )
             }
         }
     }

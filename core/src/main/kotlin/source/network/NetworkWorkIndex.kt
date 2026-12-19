@@ -1,7 +1,7 @@
 package com.comics8.core.source.network
 
 import com.comics8.core.source.FileRevision
-import com.comics8.core.source.local.LibraryScanIndex
+import com.comics8.core.util.AtomicFiles
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -34,53 +34,64 @@ data class NetworkWorkShape(
 )
 
 /**
- * 루트 목록 시그니처에 묶인 네트워크 작품 분류 캐시.
+ * 폴더별 수정일([folderRevision])과 함께 캐시된 작품 분류 항목.
+ */
+data class CachedNetworkWorkEntry(
+    val folderRevision: FileRevision,
+    val shape: NetworkWorkShape,
+)
+
+/**
+ * 폴더별 `(path, folderRevision)`에 묶인 네트워크 작품 분류 캐시.
  *
- * 캐시가 아끼는 비용은 "루트 아래 폴더를 하나씩 열어 작품인지 판별하고 썸네일용 첫 회차를 찾는 일"뿐이다.
- * 시그니처는 루트 목록 전체(이름·종류·수정일)에서 만들기 때문에, 작품 폴더에 회차가 추가되면 작품 폴더의
- * 수정일이 바뀌면서 자동으로 무효화된다. [maxAgeMs]는 시그니처가 감지하지 못하는 변화에 대한 안전망이다.
+ * 루트 목록에서 폴더 하나만 추가/변경되어도 나머지 변경되지 않은 폴더의 분류와 첫 회차 정보는
+ * 그대로 재사용한다. [maxAgeMs]는 수정일이 변하지 않는 서버 구현에 대한 안전망이다.
  */
 class NetworkWorkIndex(
     private val file: File,
     private val maxAgeMs: Long = DEFAULT_MAX_AGE_MS,
 ) {
     @Synchronized
-    fun load(signature: String): Map<String, NetworkWorkShape>? {
-        if (!file.isFile || file.length() <= 0L || file.length() > MAX_SIZE_BYTES) return null
+    fun loadEntries(): Map<String, CachedNetworkWorkEntry> {
+        if (!file.isFile || file.length() <= 0L || file.length() > MAX_SIZE_BYTES) return emptyMap()
         return runCatching {
             val json = JSONObject(file.readText(Charsets.UTF_8))
-            if (json.optInt("version") != VERSION || json.optString("signature") != signature) return null
-            if (System.currentTimeMillis() - json.optLong("savedAt") > maxAgeMs) return null
+            if (json.optInt("version") != VERSION) return emptyMap()
+            if (System.currentTimeMillis() - json.optLong("savedAt") > maxAgeMs) return emptyMap()
             val entries = json.getJSONArray("works")
             buildMap {
                 for (i in 0 until entries.length()) {
                     val entry = entries.getJSONObject(i)
+                    val revObj = entry.optJSONObject("folderRevision") ?: continue
                     put(
                         entry.getString("path"),
-                        NetworkWorkShape(
-                            kind = NetworkWorkKind.valueOf(entry.getString("kind")),
-                            episode = entry.optJSONObject("episode")?.toEpisode(),
+                        CachedNetworkWorkEntry(
+                            folderRevision = FileRevision.fromJson(revObj),
+                            shape = NetworkWorkShape(
+                                kind = NetworkWorkKind.valueOf(entry.getString("kind")),
+                                episode = entry.optJSONObject("episode")?.toEpisode(),
+                            ),
                         ),
                     )
                 }
             }
-        }.getOrNull()
+        }.getOrDefault(emptyMap())
     }
 
     @Synchronized
-    fun save(signature: String, shapes: Map<String, NetworkWorkShape>) {
+    fun saveEntries(entriesByPath: Map<String, CachedNetworkWorkEntry>) {
         val entries = JSONArray()
-        shapes.forEach { (path, shape) ->
+        entriesByPath.forEach { (path, cached) ->
             entries.put(
                 JSONObject()
                     .put("path", path)
-                    .put("kind", shape.kind.name)
-                    .put("episode", shape.episode?.toJson()),
+                    .put("folderRevision", cached.folderRevision.toJson())
+                    .put("kind", cached.shape.kind.name)
+                    .put("episode", cached.shape.episode?.toJson()),
             )
         }
         val json = JSONObject()
             .put("version", VERSION)
-            .put("signature", signature)
             .put("savedAt", System.currentTimeMillis())
             .put("works", entries)
         val encoded = json.toString()
@@ -88,13 +99,7 @@ class NetworkWorkIndex(
             clear()
             return
         }
-        file.parentFile?.mkdirs()
-        val part = File(file.parentFile, "${file.name}.part")
-        part.writeText(encoded, Charsets.UTF_8)
-        if (!part.renameTo(file)) {
-            part.copyTo(file, overwrite = true)
-            part.delete()
-        }
+        AtomicFiles.writeAtomic(file, encoded, Charsets.UTF_8)
     }
 
     @Synchronized
@@ -104,13 +109,8 @@ class NetworkWorkIndex(
 
     companion object {
         const val DEFAULT_MAX_AGE_MS: Long = 24L * 60L * 60L * 1000L
-        private const val VERSION = 1
+        private const val VERSION = 2
         private const val MAX_SIZE_BYTES = 4L * 1024L * 1024L
-
-        /** 루트 목록이 그대로면 작품 구성도 그대로다. 목록의 수정일까지 포함해 회차 추가/삭제를 감지한다. */
-        fun signature(root: List<NetworkNode>): String = LibraryScanIndex.signature(
-            root.map { "${it.path}|${it.name}|${it.directory}|${it.revision}" },
-        )
     }
 }
 
@@ -118,23 +118,11 @@ private fun NetworkEpisode.toJson(): JSONObject = JSONObject()
     .put("path", path)
     .put("title", title)
     .put("zip", zip)
-    .put(
-        "revision",
-        JSONObject()
-            .put("sizeBytes", revision.sizeBytes)
-            .put("modifiedAtEpochMs", revision.modifiedAtEpochMs)
-            .put("entityTag", revision.entityTag),
-    )
+    .put("revision", revision.toJson())
 
 private fun JSONObject.toEpisode(): NetworkEpisode = NetworkEpisode(
     path = getString("path"),
     title = getString("title"),
     zip = getBoolean("zip"),
-    revision = getJSONObject("revision").let { revision ->
-        FileRevision(
-            sizeBytes = revision.getLong("sizeBytes"),
-            modifiedAtEpochMs = revision.getLong("modifiedAtEpochMs"),
-            entityTag = revision.optString("entityTag").ifBlank { null },
-        )
-    },
+    revision = FileRevision.fromJson(getJSONObject("revision")),
 )

@@ -317,7 +317,7 @@ fun TopBar(
                                 )
                             }
                         } else {
-                            ViewModeChip(
+                            ReaderOptionChip(
                                 selected = selected,
                                 onClick = { controller.setViewMode(mode) },
                                 icon = icon,
@@ -497,46 +497,16 @@ fun SearchBar(
 }
 
 @Composable
-private fun ViewModeChip(
-    selected: Boolean,
-    onClick: () -> Unit,
-    icon: ImageVector,
-    label: String,
-) {
-    Box(
-        modifier = Modifier
-            .clip(AppTheme.shapes.badge)
-            .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(14.dp),
-            )
-            Spacer(Modifier.width(4.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@Composable
 private fun ReaderOptionChip(
     selected: Boolean,
     onClick: () -> Unit,
     label: String,
-    selectedContainer: Color,
-    selectedContent: Color,
-    compact: Boolean,
+    icon: ImageVector? = null,
+    selectedContainer: Color = MaterialTheme.colorScheme.primary,
+    selectedContent: Color = MaterialTheme.colorScheme.onPrimary,
+    compact: Boolean = false,
 ) {
+    val contentColor = if (selected) selectedContent else MaterialTheme.colorScheme.onSurfaceVariant
     Box(
         modifier = Modifier
             .clip(AppTheme.shapes.badge)
@@ -545,12 +515,23 @@ private fun ReaderOptionChip(
             .padding(horizontal = 8.dp, vertical = if (compact) 6.dp else 4.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (selected || compact) FontWeight.Bold else FontWeight.Normal,
-            color = if (selected) selectedContent else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (selected || compact) FontWeight.Bold else FontWeight.Normal,
+                color = contentColor,
+            )
+        }
     }
 }
 

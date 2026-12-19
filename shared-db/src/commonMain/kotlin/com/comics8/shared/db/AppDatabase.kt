@@ -121,7 +121,7 @@ interface SeenDao {
 @Entity(
     tableName = "reader_settings",
     primaryKeys = ["sourceId", "toonId"],
-    indices = [Index("updatedAt")],
+    indices = [Index("updatedAt"), Index("toonId")],
 )
 data class ReaderSetting(
     val sourceId: String = WorkId.DEFAULT_SOURCE,
@@ -141,6 +141,9 @@ interface ReaderSettingDao {
 
     @Query("SELECT * FROM reader_settings WHERE sourceId = :sourceId AND toonId = :toonId")
     suspend fun getSetting(sourceId: String, toonId: String): ReaderSetting?
+
+    @Query("SELECT * FROM reader_settings WHERE toonId IN (:toonIds)")
+    suspend fun byToonIds(toonIds: List<String>): List<ReaderSetting>
 
     @Query("SELECT * FROM reader_settings")
     suspend fun all(): List<ReaderSetting>
@@ -180,6 +183,9 @@ interface ReadEpisodeDao {
 
     @Query("SELECT * FROM read_episodes WHERE sourceId = :sourceId AND toonId = :toonId")
     suspend fun getReadEpisodes(sourceId: String, toonId: String): List<ReadEpisode>
+
+    @Query("SELECT * FROM read_episodes WHERE toonId IN (:toonIds)")
+    suspend fun byToonIds(toonIds: List<String>): List<ReadEpisode>
 
     @Query("SELECT * FROM read_episodes WHERE sourceId = :sourceId AND toonId = :toonId AND wrId = :wrId")
     suspend fun getReadEpisode(sourceId: String, toonId: String, wrId: String): ReadEpisode?
@@ -248,7 +254,11 @@ suspend fun ReadEpisodeDao.deleteByToonId(workId: WorkId) =
 @Entity(
     tableName = "read_history",
     primaryKeys = ["sourceId", "toonId"],
-    indices = [Index("lastReadAt"), Index("toonId")],
+    indices = [
+        Index("lastReadAt"),
+        Index("toonId"),
+        Index(value = ["sourceId", "lastReadAt"], name = "index_read_history_sourceId_lastReadAt"),
+    ],
 )
 data class ReadHistory(
     val sourceId: String = WorkId.DEFAULT_SOURCE,
@@ -301,9 +311,6 @@ interface ReadHistoryDao {
 
     @Query("DELETE FROM read_history WHERE sourceId = :sourceId")
     suspend fun clearBySource(sourceId: String)
-
-    @Query("DELETE FROM read_history")
-    suspend fun clearAll()
 }
 
 suspend fun ReadHistoryDao.get(workId: WorkId): ReadHistory? = get(workId.sourceId, workId.toonId)
@@ -335,6 +342,9 @@ interface TombstoneDao {
     @Query("DELETE FROM tombstones WHERE entityType = :type AND entityId = :id")
     suspend fun delete(type: String, id: String)
 
+    @Query("DELETE FROM tombstones WHERE entityType = :type AND entityId IN (:ids)")
+    suspend fun deleteByIds(type: String, ids: List<String>)
+
     @Query("DELETE FROM tombstones WHERE deletedAt < :cutoff")
     suspend fun deleteOlderThan(cutoff: Long)
 }
@@ -342,7 +352,11 @@ interface TombstoneDao {
 @Entity(
     tableName = "downloaded_episodes",
     primaryKeys = ["sourceId", "toonId", "wrId"],
-    indices = [Index("toonId"), Index("downloadedAt")],
+    indices = [
+        Index("toonId"),
+        Index("downloadedAt"),
+        Index(value = ["sourceId", "downloadedAt"], name = "index_downloaded_episodes_sourceId_downloadedAt"),
+    ],
 )
 data class DownloadedEpisode(
     val sourceId: String = WorkId.DEFAULT_SOURCE,
@@ -377,9 +391,6 @@ interface DownloadedEpisodeDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: DownloadedEpisode)
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertAll(items: List<DownloadedEpisode>)
 
     @Query("DELETE FROM downloaded_episodes WHERE sourceId = :sourceId AND toonId = :toonId AND wrId = :wrId")
     suspend fun delete(sourceId: String, toonId: String, wrId: String)
@@ -512,7 +523,7 @@ expect object AppDatabaseConstructor : RoomDatabaseConstructor<AppDatabase> {
         DownloadedEpisode::class,
         ToonCatalogEntry::class,
     ],
-    version = 15,
+    version = 16,
     exportSchema = false,
 )
 @ConstructedBy(AppDatabaseConstructor::class)
@@ -606,6 +617,18 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_15_16: Migration = object : Migration(15, 16) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("CREATE INDEX IF NOT EXISTS index_reader_settings_toonId ON reader_settings(toonId)")
+                connection.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_read_history_sourceId_lastReadAt ON read_history(sourceId, lastReadAt)",
+                )
+                connection.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_downloaded_episodes_sourceId_downloadedAt ON downloaded_episodes(sourceId, downloadedAt)",
+                )
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_9_10,
             MIGRATION_10_11,
@@ -613,6 +636,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_12_13,
             MIGRATION_13_14,
             MIGRATION_14_15,
+            MIGRATION_15_16,
         )
     }
 }

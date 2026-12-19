@@ -587,6 +587,49 @@ class HostApiV1Test {
         assertThat(source.ownsHost("google.com")).isFalse()
     }
 
+    @Test
+    fun slugStripsBothLeadingAndTrailingUnderscores() {
+        val engine = JsEngine()
+        val handle = engine.load(JsTestResources.read("js/hello.js"), "hello.js")
+        assertThat(engine.eval(handle, """host.slug("__Foo   Bar__")""")).isEqualTo("foo_bar")
+        assertThat(engine.eval(handle, """host.slug("___artist_name___")""")).isEqualTo("artist_name")
+        assertThat(engine.eval(handle, """host.slug("  Hello World  ")""")).isEqualTo("hello_world")
+    }
+
+    @Test
+    fun fetchAllCapsExcessiveJsConcurrency() {
+        val inFlight = AtomicInteger(0)
+        val maxInFlight = AtomicInteger(0)
+        val http = object : SourceHttp {
+            override fun fetch(spec: FetchSpec): HttpResult {
+                val n = inFlight.incrementAndGet()
+                maxInFlight.updateAndGet { current -> maxOf(current, n) }
+                try {
+                    Thread.sleep(25)
+                } finally {
+                    inFlight.decrementAndGet()
+                }
+                return HttpResult(200, emptyMap(), spec.url.toByteArray())
+            }
+
+            override fun fetchText(spec: FetchSpec): String = fetch(spec).body.toString(Charsets.UTF_8)
+            override fun isAccessible(url: String, policy: RequestPolicy): Boolean = true
+        }
+        val json = evalJson(
+            """
+            (function() {
+              var specs = [];
+              for (var i = 0; i < 20; i++) specs.push({ url: "https://example.test/" + i });
+              var results = host.fetchAll(specs, 999);
+              return { count: results.length };
+            })()
+            """.trimIndent(),
+            http,
+        )
+        assertThat(json.getInt("count")).isEqualTo(20)
+        assertThat(maxInFlight.get()).isAtMost(HostApiV1Impl.MAX_FETCH_CONCURRENCY)
+    }
+
     private fun evalJson(expression: String, http: SourceHttp): JSONObject {
         val engine = JsEngine()
         val handle = engine.load(JsTestResources.read("js/hello.js"), "hello.js")

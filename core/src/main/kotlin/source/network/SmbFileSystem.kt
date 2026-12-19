@@ -27,7 +27,12 @@ import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.channels.SeekableByteChannel
 import java.util.EnumSet
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.SocketFactory
 
@@ -114,6 +119,10 @@ class SmbFileSystem(private val config: NetworkSourceConfig) : NetworkFileSystem
     private fun <T> withShare(block: (DiskShare) -> T): T {
         for (attempt in 0..1) {
             val handles = acquireHandles()
+            if (!handles.retainChannel()) {
+                invalidate(handles)
+                continue
+            }
             try {
                 return block(handles.share)
             } catch (e: Exception) {
@@ -122,6 +131,8 @@ class SmbFileSystem(private val config: NetworkSourceConfig) : NetworkFileSystem
                     if (attempt == 0) continue
                 }
                 throw e
+            } finally {
+                handles.releaseChannel()
             }
         }
         throw IOException("SMB 작업 실패")
@@ -240,18 +251,18 @@ class SmbFileSystem(private val config: NetworkSourceConfig) : NetworkFileSystem
         return Handles(client, connection, session, share)
     }
 
-    private class Handles(
-        val client: SMBClient,
-        val connection: Connection,
-        val session: Session,
-        val share: DiskShare,
+    internal class HandleLifecycle(
+        private val isConnected: () -> Boolean,
+        private val onClose: () -> Unit,
     ) : AutoCloseable {
         private val lifecycleLock = Any()
         private val activeChannels = AtomicInteger(0)
         private var retired = false
         private var closed = false
 
-        fun isUsable(): Boolean = synchronized(lifecycleLock) { !retired && connection.isConnected }
+        fun activeCount(): Int = activeChannels.get()
+
+        fun isUsable(): Boolean = synchronized(lifecycleLock) { !retired && isConnected() }
 
         fun retainChannel(): Boolean = synchronized(lifecycleLock) {
             if (retired) return false
@@ -264,7 +275,7 @@ class SmbFileSystem(private val config: NetworkSourceConfig) : NetworkFileSystem
                 val remaining = activeChannels.decrementAndGet()
                 (retired && remaining <= 0 && !closed).also { if (it) closed = true }
             }
-            if (shouldClose) closeResources()
+            if (shouldClose) onClose()
         }
 
         /** 아직 사용 중인 채널이 있으면 즉시 끊지 않고 마지막 채널이 반환될 때 닫는다. */
@@ -273,7 +284,7 @@ class SmbFileSystem(private val config: NetworkSourceConfig) : NetworkFileSystem
                 retired = true
                 (activeChannels.get() <= 0 && !closed).also { if (it) closed = true }
             }
-            if (shouldClose) closeResources()
+            if (shouldClose) onClose()
         }
 
         override fun close() {
@@ -282,11 +293,29 @@ class SmbFileSystem(private val config: NetworkSourceConfig) : NetworkFileSystem
                 if (closed) return
                 closed = true
             }
-            closeResources()
+            onClose()
         }
+    }
+
+    private class Handles(
+        val client: SMBClient,
+        val connection: Connection,
+        val session: Session,
+        val share: DiskShare,
+    ) : AutoCloseable {
+        private val lifecycle = HandleLifecycle(
+            isConnected = { connection.isConnected },
+            onClose = ::closeResources,
+        )
+
+        fun isUsable(): Boolean = lifecycle.isUsable()
+        fun retainChannel(): Boolean = lifecycle.retainChannel()
+        fun releaseChannel() = lifecycle.releaseChannel()
+        fun retire() = lifecycle.retire()
+        override fun close() = lifecycle.close()
 
         private fun closeResources() {
-            java.util.concurrent.ForkJoinPool.commonPool().execute {
+            CLOSE_EXECUTOR.execute {
                 runCatching { share.close() }
                 runCatching { session.close() }
                 runCatching { connection.close() }
@@ -295,13 +324,37 @@ class SmbFileSystem(private val config: NetworkSourceConfig) : NetworkFileSystem
         }
     }
 
-    private class SmbChannel(
-        private val handles: Handles,
-        private val file: com.hierynomus.smbj.share.File,
+    internal open class GuardedSmbChannel(
+        private val releaseHandle: () -> Unit,
+        private val closeFile: () -> Unit,
         length: Long,
+        private val readRange: (Long, Int) -> ByteArray,
     ) : BufferedNetworkChannel(length) {
+        private val channelClosed = AtomicBoolean(false)
 
-        override fun fetchRange(offset: Long, lengthToRead: Int): ByteArray {
+        override fun fetchRange(offset: Long, lengthToRead: Int): ByteArray =
+            readRange(offset, lengthToRead)
+
+        override fun close() {
+            if (!channelClosed.compareAndSet(false, true)) return
+            try {
+                runCatching { closeFile() }
+            } finally {
+                releaseHandle()
+                super.close()
+            }
+        }
+    }
+
+    private class SmbChannel(
+        handles: Handles,
+        file: com.hierynomus.smbj.share.File,
+        length: Long,
+    ) : GuardedSmbChannel(
+        releaseHandle = handles::releaseChannel,
+        closeFile = file::close,
+        length = length,
+        readRange = { offset, lengthToRead ->
             val buf = ByteArray(lengthToRead)
             var total = 0
             while (total < lengthToRead) {
@@ -310,18 +363,9 @@ class SmbFileSystem(private val config: NetworkSourceConfig) : NetworkFileSystem
                 if (read <= 0) break
                 total += read
             }
-            return if (total == lengthToRead) buf else buf.copyOf(total)
-        }
-
-        override fun close() {
-            try {
-                runCatching { file.close() }
-            } finally {
-                handles.releaseChannel()
-                super.close()
-            }
-        }
-    }
+            if (total == lengthToRead) buf else buf.copyOf(total)
+        },
+    )
 
     override fun close() = synchronized(poolLock) {
         if (closed) return@synchronized
@@ -361,6 +405,20 @@ class SmbFileSystem(private val config: NetworkSourceConfig) : NetworkFileSystem
     }
 
     companion object {
+        private val closeThreadCounter = AtomicInteger(0)
+        private val CLOSE_EXECUTOR: ExecutorService = ThreadPoolExecutor(
+            4,
+            4,
+            60L,
+            TimeUnit.SECONDS,
+            LinkedBlockingQueue(),
+            ThreadFactory { runnable ->
+                Thread(runnable, "smb-close-${closeThreadCounter.incrementAndGet()}").apply {
+                    isDaemon = true
+                }
+            },
+        ).apply { allowCoreThreadTimeOut(true) }
+
         private val SMB_CONFIG: SmbConfig = SmbConfig.builder()
             .withSocketFactory(SmbSocketFactory())
             .withTimeout(15L, TimeUnit.SECONDS)

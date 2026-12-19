@@ -7,7 +7,6 @@ import com.comics8.core.model.DownloadedToonSummary
 import com.comics8.core.model.EpisodeItem
 import com.comics8.core.model.ToonItem
 import com.comics8.core.network.ImageBatchDownload
-import com.comics8.core.network.ImageFallbacks
 import com.comics8.core.network.ToonClient
 import com.comics8.core.source.DownloadLayout
 import com.comics8.core.source.LocalImageUri
@@ -94,7 +93,7 @@ open class SharedDownloadManager(
             val batch = ImageBatchDownload.toNumberedFiles(
                 urls = imageUrls,
                 destDir = epDir,
-                fetchBytes = { url -> ImageFallbacks.fetchBytes(url, sources) { client.fetchBytes(it) } },
+                fetchBytes = { url -> client.fetchBytes(url) },
                 onProgress = { completed, total ->
                     report(completed, total)
                     notifications.onProgress(task, completed, total, progress.value.queueSize)
@@ -132,15 +131,6 @@ open class SharedDownloadManager(
         scope.cancel()
     }
 
-    suspend fun isEpisodeDownloaded(workId: WorkId, wrId: String): Boolean = withContext(Dispatchers.IO) {
-        store.getDownloadedEpisode(workId, wrId) != null
-    }
-
-    suspend fun getDownloadedEpisodeRecord(workId: WorkId, wrId: String): DownloadedEpisodeRecord? =
-        withContext(Dispatchers.IO) {
-            store.getDownloadedEpisode(workId, wrId)
-        }
-
     suspend fun getLocalEpisodeImages(workId: WorkId, wrId: String): List<String>? = withContext(Dispatchers.IO) {
         val entity = store.getDownloadedEpisode(workId, wrId)
         val dir = DownloadLayout.resolveEpisodeDir(rootDir, workId, wrId, entity?.localDirPath)
@@ -156,14 +146,6 @@ open class SharedDownloadManager(
         val toonDir = DownloadLayout.toonDir(rootDir, workId)
         if (toonDir.exists()) {
             toonDir.deleteRecursively()
-        }
-    }
-
-    suspend fun deleteEpisodeDownload(workId: WorkId, wrId: String) = withContext(Dispatchers.IO) {
-        store.deleteDownloadedEpisode(workId, wrId)
-        val epDir = DownloadLayout.episodeDir(rootDir, workId, wrId)
-        if (epDir.exists()) {
-            epDir.deleteRecursively()
         }
     }
 

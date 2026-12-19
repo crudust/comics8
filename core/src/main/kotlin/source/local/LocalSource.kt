@@ -6,6 +6,7 @@ import com.comics8.core.model.EpisodePage
 import com.comics8.core.model.ListingPage
 import com.comics8.core.model.ToonItem
 import com.comics8.core.source.ComicSource
+import com.comics8.core.source.FileRevision
 import com.comics8.core.source.LocalImageUri
 import com.comics8.core.source.NotificationMode
 import com.comics8.core.source.RequestPolicy
@@ -41,13 +42,22 @@ class LocalSource(
     override val defaultProgressDisplayMode: com.comics8.core.model.ProgressDisplayMode =
         com.comics8.core.model.ProgressDisplayMode.READ_COUNT
 
+    private data class CachedScan(
+        val signature: String,
+        val loadedAtMs: Long,
+        val works: List<ScannedWork>,
+    )
+
+    @Volatile
+    private var memoryCache: CachedScan? = null
+
     override fun useProxy(url: String): Boolean = false
 
     override suspend fun loadListing(catalogId: String, page: Int, http: SourceHttp): ListingPage {
         val allWorks = scanWorks()
         val works = when (catalogId.uppercase()) {
             "LATEST" -> allWorks.sortedByDescending { work ->
-                work.episodes.maxOfOrNull { it.path.lastModified() } ?: work.path.lastModified()
+                work.episodes.maxOfOrNull(::episodeModifiedAt) ?: work.path.lastModified()
             }
             else -> allWorks
         }
@@ -72,7 +82,7 @@ class LocalSource(
         val work = workFor(item.id) ?: return EpisodePage(emptyList(), 1, 1)
         val current = page.coerceIn(1, pageCount(work.episodes.size))
         val episodes = work.episodes.drop((current - 1) * PAGE_SIZE).take(PAGE_SIZE).map { episode ->
-            val mtime = episode.path.lastModified().takeIf { it > 0L }
+            val mtime = episodeModifiedAt(episode).takeIf { it > 0L }
             EpisodeItem(
                 wrId = episode.wrId,
                 title = episode.title,
@@ -104,8 +114,16 @@ class LocalSource(
             val rootPath = LocalWorkId.canonical(root)
             "root|$rootPath|${root.lastModified()}|${root.length()}"
         })
-        index?.load(signature)?.let { cached -> return cached.map(::fromIndexed) }
+        val now = System.currentTimeMillis()
+        memoryCache?.takeIf { it.signature == signature && now - it.loadedAtMs <= MEMORY_CACHE_TTL_MS }
+            ?.let { return it.works }
+        index?.load(signature)?.let { cached ->
+            val works = cached.map(::fromIndexed)
+            memoryCache = CachedScan(signature, now, works)
+            return works
+        }
         return scan.scan(currentRoots).also { works ->
+            memoryCache = CachedScan(signature, now, works)
             index?.save(signature, works.map(::toIndexed))
         }
     }
@@ -116,14 +134,13 @@ class LocalSource(
         path = LocalWorkId.canonical(work.path),
         kind = work.kind.name,
         episodes = work.episodes.map { episode ->
+            val revision = episode.revision.takeIf { it != FileRevision.UNKNOWN }
+                ?: FileRevision(episode.path.length(), episode.path.lastModified())
             IndexedLibraryEpisode(
                 path = LocalWorkId.canonical(episode.path),
                 title = episode.title,
                 zip = episode.kind == LocalEpisodeKind.ZIP,
-                revision = com.comics8.core.source.FileRevision(
-                    episode.path.length(),
-                    episode.path.lastModified(),
-                ),
+                revision = revision,
             )
         },
     )
@@ -139,6 +156,7 @@ class LocalSource(
                 wrId = episode.path,
                 title = episode.title,
                 path = File(episode.path),
+                revision = episode.revision,
             )
         },
     )
@@ -162,11 +180,32 @@ class LocalSource(
     private fun coverUrl(work: ScannedWork): String =
         work.episodes.firstOrNull()?.let(::episodeThumb).orEmpty()
 
-    private fun episodeThumb(episode: ScannedEpisode): String = LocalPreviewUri.encode(
-        episode.path,
-        if (episode.kind == LocalEpisodeKind.ZIP) LocalPreviewUri.Kind.ZIP else LocalPreviewUri.Kind.FOLDER,
-        ImageCacheConfig.STORAGE_THUMBNAIL_PX,
-    )
+    private fun episodeModifiedAt(episode: ScannedEpisode): Long =
+        episode.revision.modifiedAtEpochMs.takeIf { it > 0L } ?: episode.path.lastModified()
+
+    private fun episodeThumb(episode: ScannedEpisode): String {
+        val kind = if (episode.kind == LocalEpisodeKind.ZIP) {
+            LocalPreviewUri.Kind.ZIP
+        } else {
+            LocalPreviewUri.Kind.FOLDER
+        }
+        val rev = episode.revision
+        return if (rev != FileRevision.UNKNOWN && rev.sizeBytes >= 0L) {
+            LocalPreviewUri.encode(
+                file = episode.path,
+                kind = kind,
+                thumbnailPx = ImageCacheConfig.STORAGE_THUMBNAIL_PX,
+                modifiedAt = rev.modifiedAtEpochMs,
+                size = rev.sizeBytes,
+            )
+        } else {
+            LocalPreviewUri.encode(
+                file = episode.path,
+                kind = kind,
+                thumbnailPx = ImageCacheConfig.STORAGE_THUMBNAIL_PX,
+            )
+        }
+    }
 
     private fun pathFromToonId(toonId: String): File? {
         val prefix = PREFIXES.firstOrNull { toonId.startsWith(it) } ?: return null
@@ -178,6 +217,7 @@ class LocalSource(
     companion object {
         private val PREFIXES = listOf("zip:", "dir:", "series:")
         private const val PAGE_SIZE = 100
+        private const val MEMORY_CACHE_TTL_MS = 5L * 60L * 1000L
     }
 
     private fun pageCount(size: Int): Int = maxOf(1, (size + PAGE_SIZE - 1) / PAGE_SIZE)

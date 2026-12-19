@@ -19,12 +19,18 @@ object LocalPreviewUri {
         val thumbnailPx: Int,
     )
 
-    fun encode(file: File, kind: Kind, thumbnailPx: Int): String {
+    fun encode(
+        file: File,
+        kind: Kind,
+        thumbnailPx: Int,
+        modifiedAt: Long = file.lastModified(),
+        size: Long = file.length(),
+    ): String {
         val json = JSONObject()
             .put("path", file.absolutePath)
             .put("kind", kind.name)
-            .put("modifiedAt", file.lastModified())
-            .put("size", file.length())
+            .put("modifiedAt", modifiedAt)
+            .put("size", size)
             .put("thumbnailPx", thumbnailPx)
         val payload = Base64.getUrlEncoder().withoutPadding()
             .encodeToString(json.toString().toByteArray(StandardCharsets.UTF_8))
@@ -50,11 +56,13 @@ object LocalPreviewUri {
     fun open(ref: Ref): InputStream = when (ref.kind) {
         Kind.ZIP -> {
             val archive = ComicArchive.open(File(ref.path))
-            val entry = archive.firstImageEntry() ?: run {
-                archive.close()
-                error("아카이브에 이미지가 없습니다")
+            val input = try {
+                val entry = archive.firstImageEntry() ?: error("아카이브에 이미지가 없습니다")
+                archive.open(entry)
+            } catch (t: Throwable) {
+                runCatching { archive.close() }
+                throw t
             }
-            val input = archive.open(entry)
             object : java.io.FilterInputStream(input) {
                 override fun close() {
                     runCatching { super.close() }

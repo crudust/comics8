@@ -78,8 +78,16 @@ class ToonClient(
                     consecutiveProxyFailures.set(0)
                     return proxied
                 }
-                System.err.println("ToonClient: Proxy fetch failed ($proxiedUrl): HTTP ${proxied.code}. Falling back to direct fetch.")
-                recordProxyFailure()
+                if (proxied.code == 404) {
+                    consecutiveProxyFailures.set(0)
+                    return proxied
+                }
+                if (isProxyCircuitBreakerStatus(proxied.code)) {
+                    System.err.println("ToonClient: Proxy fetch failed ($proxiedUrl): HTTP ${proxied.code}. Falling back to direct fetch.")
+                    recordProxyFailure()
+                } else {
+                    System.err.println("ToonClient: Proxy returned HTTP ${proxied.code} ($proxiedUrl). Falling back to direct fetch without tripping circuit breaker.")
+                }
             } catch (e: Exception) {
                 System.err.println("ToonClient: Proxy fetch failed ($proxiedUrl): ${e.message}. Falling back to direct fetch.")
                 recordProxyFailure()
@@ -113,23 +121,42 @@ class ToonClient(
         }
     }
 
+    private val imageDownloadClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .cache(null)
+            .apply { interceptors().add(0, ComicImageInterceptor(sources)) }
+            .build()
+    }
+
     /**
-     * Downloads raw bytes for an image URL.
+     * Downloads raw bytes for an image URL via the cache-less image client backed by
+     * [ComicImageInterceptor] (automatic referer, HTML-200 error detection, 429/503 backoff,
+     * fallback URL retry, and sticky host affinity).
      */
-    fun fetchBytes(url: String): ByteArray {
-        val registry = sources.registry()
+    fun fetchBytes(url: String, referer: String? = null): ByteArray {
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", USER_AGENT)
             .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
-            .header("Referer", ImageReferer.forUrl(url, registry))
+            .apply {
+                if (!referer.isNullOrBlank()) {
+                    header("Referer", referer)
+                }
+            }
             .get()
             .build()
-        client.newCall(request).execute().use { response ->
+        imageDownloadClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 error("HTTP ${response.code}")
             }
-            return response.body?.bytes() ?: ByteArray(0)
+            if (ComicImageInterceptor.isHtmlErrorResponse(response)) {
+                error("Unexpected HTML image response for $url")
+            }
+            val bytes = response.body.bytes()
+            if (bytes.isEmpty()) {
+                error("Empty image response for $url")
+            }
+            return bytes
         }
     }
 
@@ -262,11 +289,11 @@ class ToonClient(
                 .proxy(proxy)
                 .apply {
                     if (config.username.isNotBlank()) {
-                        proxyAuthenticator { _, response ->
-                            response.request.newBuilder()
-                                .header("Proxy-Authorization", okhttp3.Credentials.basic(config.username, config.password))
-                                .build()
-                        }
+                        proxyAuthenticator(
+                            DynamicProxyAuthenticator().apply {
+                                credentials = okhttp3.Credentials.basic(config.username, config.password)
+                            },
+                        )
                     } else {
                         proxyAuthenticator(okhttp3.Authenticator.NONE)
                     }
@@ -296,6 +323,9 @@ class ToonClient(
         const val HTTP_CACHE_MAX_BYTES = 20L * 1024 * 1024
         const val PROXY_FAILURE_THRESHOLD = 3
         const val PROXY_COOLDOWN_MS = 60_000L
+
+        internal fun isProxyCircuitBreakerStatus(code: Int): Boolean =
+            code == 401 || code == 407 || code == 408 || code == 429 || code >= 500
 
         fun defaultClient(
             cacheDirectory: File? = null,

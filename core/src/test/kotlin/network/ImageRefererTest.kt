@@ -47,15 +47,4 @@ class ImageRefererTest {
                 "https://cdn.example/hash.webp",
             )
     }
-
-    @Test
-    fun fetchBytesRetriesFallbackUrl() {
-        val webp = "https://img.cdn.example/hash.webp"
-        val avif = "https://img.cdn.example/hash.avif"
-        val bytes = ImageFallbacks.fetchBytes(webp, registry) { url ->
-            if (url == avif) "ok".toByteArray() else error("HTTP 404")
-        }
-        assertThat(bytes.toString(Charsets.UTF_8)).isEqualTo("ok")
-        assertThat(ImageFallbacks.urlsToTry(webp, registry)).containsExactly(webp, avif).inOrder()
-    }
 }

@@ -15,24 +15,31 @@ class WebDavFileSystemTest {
         val data = "abcdef".toByteArray()
         val server = MockWebServer()
         server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse = when {
-                request.method == "PROPFIND" -> MockResponse()
-                    .setResponseCode(207)
-                    .setBody(MULTISTATUS)
-                request.method == "HEAD" -> MockResponse()
-                    .setResponseCode(200)
-                    .setHeader("Content-Length", data.size)
-                    .setHeader("Last-Modified", "Mon, 31 Aug 2026 00:00:00 GMT")
-                    .setHeader("ETag", "\"book-v1\"")
-                request.getHeader("Range") != null -> {
-                    val range = checkNotNull(request.getHeader("Range"))
-                    val (start, end) = range.removePrefix("bytes=").split('-').map(String::toInt)
-                    MockResponse()
-                        .setResponseCode(206)
-                        .setHeader("Content-Range", "bytes $start-$end/${data.size}")
-                        .setBody(okio.Buffer().write(data, start, end - start + 1))
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.getHeader("Authorization")?.startsWith("Basic ") != true) {
+                    return MockResponse()
+                        .setResponseCode(401)
+                        .setHeader("WWW-Authenticate", """Basic realm="test-basic"""")
                 }
-                else -> MockResponse().setResponseCode(404)
+                return when {
+                    request.method == "PROPFIND" -> MockResponse()
+                        .setResponseCode(207)
+                        .setBody(MULTISTATUS)
+                    request.method == "HEAD" -> MockResponse()
+                        .setResponseCode(200)
+                        .setHeader("Content-Length", data.size)
+                        .setHeader("Last-Modified", "Mon, 31 Aug 2026 00:00:00 GMT")
+                        .setHeader("ETag", "\"book-v1\"")
+                    request.getHeader("Range") != null -> {
+                        val range = checkNotNull(request.getHeader("Range"))
+                        val (start, end) = range.removePrefix("bytes=").split('-').map(String::toInt)
+                        MockResponse()
+                            .setResponseCode(206)
+                            .setHeader("Content-Range", "bytes $start-$end/${data.size}")
+                            .setBody(okio.Buffer().write(data, start, end - start + 1))
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
             }
         }
         server.start()
@@ -109,8 +116,8 @@ class WebDavFileSystemTest {
             val requests = generateSequence { server.takeRequest(100, java.util.concurrent.TimeUnit.MILLISECONDS) }
                 .toList()
             assertThat(requests).hasSize(2)
-            // 첫 번째 요청: Basic auth 또는 미인증
-            // 두 번째 요청: Digest auth
+            // Plain HTTP must NOT send preemptive Basic credentials before seeing the Digest challenge.
+            assertThat(requests[0].getHeader("Authorization")).isNull()
             val digestRequest = requests[1]
             val authHeader = checkNotNull(digestRequest.getHeader("Authorization"))
             assertThat(authHeader).startsWith("Digest ")
@@ -238,6 +245,44 @@ class WebDavFileSystemTest {
 
             fs.close()
             assertThat(fs.connectionPool.connectionCount()).isEqualTo(0)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun testExecutesPropfindOnlyOnceAndPreservesPlusInFilenameFallback() {
+        val data = "abcdef".toByteArray()
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                request.method == "PROPFIND" -> MockResponse()
+                    .setResponseCode(207)
+                    .setBody("""<?xml version="1.0" encoding="utf-8"?>
+<d:multistatus xmlns:d="DAV:">
+  <d:response><d:href>/dav/</d:href><d:propstat><d:prop><d:collection/></d:prop></d:propstat></d:response>
+  <d:response><d:href>/dav/Vol [1]+Extra.cbz</d:href><d:propstat><d:prop><d:getcontentlength>6</d:getcontentlength></d:prop></d:propstat></d:response>
+</d:multistatus>""")
+                request.method == "HEAD" -> MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Length", data.size)
+                request.getHeader("Range") != null -> MockResponse()
+                    .setResponseCode(206)
+                    .setHeader("Content-Range", "bytes 0-${data.size - 1}/${data.size}")
+                    .setBody(okio.Buffer().write(data))
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        server.start()
+        try {
+            val fs = WebDavFileSystem(configFor(server, "network-dav-test-once"))
+            fs.test()
+            val requests = generateSequence { server.takeRequest(100, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                .toList()
+            assertThat(requests.count { it.method == "PROPFIND" }).isEqualTo(1)
+
+            val entries = fs.list("")
+            assertThat(entries.map { it.name }).containsExactly("Vol [1]+Extra.cbz")
         } finally {
             server.shutdown()
         }

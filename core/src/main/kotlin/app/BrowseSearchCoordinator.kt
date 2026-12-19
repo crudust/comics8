@@ -40,8 +40,6 @@ internal class BrowseSearchCoordinator(
     var lastViewedEpisodePage: Int = 1
     var previousScreenBeforeSeries: AppScreen = AppScreen.Browse
 
-    val isLoadActive: Boolean get() = loadJob?.isActive == true
-
     fun cancelEpisodeJob() {
         episodeJob?.cancel()
     }
@@ -92,6 +90,7 @@ internal class BrowseSearchCoordinator(
         loadJob?.cancel()
         episodeJob?.cancel()
         cancelEpisodeCountSync()
+        controller.historyDownloads.cancelContinueHistoryJob()
         controller.readerSession.cancelReaderJob()
         val cached = catalogCache[tab]
         val (cachedPage, cachedLastPage) = catalogPages[tab] ?: Pair(1, 1)
@@ -447,26 +446,34 @@ internal class BrowseSearchCoordinator(
         }
         scope.launch {
             try {
-                val metadata = repository.fetchEpisodeMetadata(series)
+                val initialResult = repository.loadEpisodes(series, lastPage.coerceAtLeast(1))
+                val tailResult = if (initialResult.lastPage > initialResult.currentPage) {
+                    repository.loadEpisodes(series, initialResult.lastPage)
+                } else {
+                    initialResult
+                }
+                val metadata = repository.fetchEpisodeMetadata(series, knownPage = tailResult)
                 repository.saveCatalogTotal(series.workId(), metadata.total)
 
-                val result = repository.loadEpisodes(series, lastPage.coerceAtLeast(1))
                 state.update {
                     it.copy(
-                        rawEpisodes = result.items,
-                        episodes = result.items.sortedWithOrder(it.episodeSortOrder),
-                        episodePage = result.currentPage,
-                        episodeLastPage = result.lastPage,
+                        rawEpisodes = tailResult.items,
+                        episodes = tailResult.items.sortedWithOrder(it.episodeSortOrder),
+                        episodePage = tailResult.currentPage,
+                        episodeLastPage = tailResult.lastPage,
                         catalogTotals = metadata.total?.let { t -> it.catalogTotals + (seriesKey to t) } ?: it.catalogTotals,
                     )
                 }
-                result.items.lastOrNull()?.let(controller.readerSession::openEpisode)
+                tailResult.items.lastOrNull()?.let(controller.readerSession::openEpisode)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
             }
         }
     }
 
     fun closeSeries() {
+        controller.historyDownloads.cancelContinueHistoryJob()
         controller.readerSession.cancelReaderJob()
         episodeJob?.cancel()
         val current = state.value
@@ -836,21 +843,43 @@ internal class BrowseSearchCoordinator(
         episodeCountSyncJob = repository.syncEpisodeCounts(
             items,
             onThumbnailResolved = ::updateThumbnailIfBlank,
-            onUpdated = { workId, total, progressText ->
+            onBatchUpdated = { updates ->
+                if (updates.isEmpty()) return@syncEpisodeCounts
+                val updatesByKey = HashMap<String, com.comics8.core.data.EpisodeCountUpdate>(updates.size)
+                for (update in updates) {
+                    updatesByKey[update.workId.storageKey()] = update
+                }
                 val applyProgress: (List<ToonItem>) -> List<ToonItem> = { list ->
-                    list.map { row ->
-                        if (row.workId() == workId) row.copy(readProgress = progressText) else row
+                    var changed = false
+                    val mapped = list.map { row ->
+                        val update = updatesByKey[row.workId().storageKey()]
+                        if (update != null && row.readProgress != update.progressText) {
+                            changed = true
+                            row.copy(readProgress = update.progressText)
+                        } else {
+                            row
+                        }
                     }
+                    if (changed) mapped else list
                 }
                 state.update { curr ->
+                    val nextTotals = HashMap<String, EpisodeListingTotal>(curr.catalogTotals.size + updates.size).apply {
+                        putAll(curr.catalogTotals)
+                        for ((key, update) in updatesByKey) {
+                            put(key, update.total)
+                        }
+                    }
+                    val seriesKey = curr.series?.workId()?.storageKey()
+                    val nextSeriesHistory = if (seriesKey != null) {
+                        val seriesUpdate = updatesByKey[seriesKey]
+                        if (seriesUpdate != null) curr.seriesHistory?.withMergedTotal(seriesUpdate.total) else curr.seriesHistory
+                    } else {
+                        curr.seriesHistory
+                    }
                     curr.copy(
                         items = applyProgress(curr.items),
-                        catalogTotals = curr.catalogTotals + (workId.storageKey() to total),
-                        seriesHistory = if (curr.series?.workId() == workId) {
-                            curr.seriesHistory?.withMergedTotal(total)
-                        } else {
-                            curr.seriesHistory
-                        },
+                        catalogTotals = nextTotals,
+                        seriesHistory = nextSeriesHistory,
                     )
                 }
                 updateCachedListingIfActive(applyProgress)

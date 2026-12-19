@@ -1,5 +1,6 @@
 package com.comics8.core.source.local
 
+import com.comics8.core.source.FileRevision
 import java.io.File
 import java.nio.file.Files
 
@@ -20,6 +21,7 @@ data class ScannedEpisode(
     val wrId: String,
     val title: String,
     val path: File,
+    val revision: FileRevision = FileRevision.UNKNOWN,
 )
 
 object LocalWorkId {
@@ -113,6 +115,7 @@ class LibraryScanner {
             wrId = LocalWorkId.episode(file),
             title = stem(file.name),
             path = file,
+            revision = FileRevision(file.length(), file.lastModified()),
         )
 
     private fun dirEpisode(dir: File): ScannedEpisode =
@@ -121,6 +124,7 @@ class LibraryScanner {
             wrId = LocalWorkId.episode(dir),
             title = dir.name,
             path = dir,
+            revision = FileRevision(dir.length(), dir.lastModified()),
         )
 
     private fun hasDirectImages(dir: File): Boolean {

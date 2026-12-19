@@ -3,12 +3,11 @@ package com.comics8.core.source.js
 import com.comics8.core.source.HostApi
 import com.comics8.core.source.SourceRegistry
 import com.comics8.core.source.WorkId
+import com.comics8.core.util.AtomicFiles
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
 /**
  * On-device JS pack files. Desktop: `~/.comics8/sources/<safeId>.js`.
@@ -20,17 +19,7 @@ class JsPackStore(val directory: File) {
         val safe = validate(id, apiLevel)
         directory.mkdirs()
         val dest = File(directory, "$safe.js")
-        val tmp = File(directory, "$safe.js.tmp")
-        tmp.writeBytes(bytes)
-        try {
-            Files.move(
-                tmp.toPath(),
-                dest.toPath(),
-                StandardCopyOption.REPLACE_EXISTING,
-            )
-        } finally {
-            if (tmp.exists()) tmp.delete()
-        }
+        AtomicFiles.writeAtomic(dest, bytes)
         return dest
     }
 

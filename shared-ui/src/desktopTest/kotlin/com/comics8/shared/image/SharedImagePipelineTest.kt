@@ -3,7 +3,9 @@ package com.comics8.shared.image
 import coil3.BitmapImage
 import coil3.ImageLoader
 import coil3.PlatformContext
+import coil3.asImage
 import coil3.decode.DataSource
+import coil3.decode.ImageSource
 import coil3.fetch.SourceFetchResult
 import coil3.memory.MemoryCache
 import coil3.request.Options
@@ -13,6 +15,8 @@ import coil3.request.maxBitmapSize
 import coil3.size.Scale
 import coil3.size.Size
 import coil3.toUri
+import okio.Buffer
+import okio.FileSystem
 import com.comics8.core.image.DecodedAvifBuffer
 import com.comics8.core.image.ImageCacheConfig
 import com.comics8.core.image.ReaderDecodeSizing
@@ -257,7 +261,142 @@ class SharedImagePipelineTest {
             assertThat(zipResult.mimeType).isEqualTo("image/webp")
             assertThat(zipResult.source.source().readUtf8()).isEqualTo("webp")
         } finally {
+            ZipImageFetcher.clearCache()
             loader.shutdown()
+        }
+    }
+
+    @Test
+    fun skiaTileSourceCacheHoldsMultipleAdjacentStripsWithoutThrashing() = runBlocking {
+        SkiaTileSourceCache.clear()
+        val pngBytes = Surface.makeRasterN32Premul(16, 32).use { s ->
+            s.canvas.clear(0xFF224466.toInt())
+            s.makeImageSnapshot().use { it.encodeToData(EncodedImageFormat.PNG, 100)!!.bytes }
+        }
+        val decodeCallsA = AtomicInteger(0)
+        val decodeCallsB = AtomicInteger(0)
+        val keyA = "test://strip-a-${System.nanoTime()}"
+        val keyB = "test://strip-b-${System.nanoTime()}"
+        try {
+            SkiaTileSourceCache.withDecodedSource(keyA, false, {
+                decodeCallsA.incrementAndGet()
+                Image.makeFromEncoded(pngBytes)
+            }) { it.height }
+            SkiaTileSourceCache.withDecodedSource(keyB, false, {
+                decodeCallsB.incrementAndGet()
+                Image.makeFromEncoded(pngBytes)
+            }) { it.height }
+            // Adjacent strip A must still be resident after strip B loads (no 1-slot seam thrash).
+            SkiaTileSourceCache.withDecodedSource(keyA, false, {
+                decodeCallsA.incrementAndGet()
+                Image.makeFromEncoded(pngBytes)
+            }) { it.height }
+
+            assertThat(decodeCallsA.get()).isEqualTo(1)
+            assertThat(decodeCallsB.get()).isEqualTo(1)
+        } finally {
+            SkiaTileSourceCache.clear()
+        }
+    }
+
+    @Test
+    fun zipImageFetcherPoolReusesArchiveAndInvalidatesOnFileModification() = runBlocking {
+        val root = createTempDirectory("shared-zip-pool").toFile().apply { deleteOnExit() }
+        val zipFile = File(root, "book.cbz")
+        ZipOutputStream(zipFile.outputStream().buffered()).use { zos ->
+            zos.putNextEntry(ZipEntry("001.jpg"))
+            zos.write("page-one".toByteArray())
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("002.jpg"))
+            zos.write("page-two".toByteArray())
+            zos.closeEntry()
+        }
+
+        val pool = ZipImageFetcher.ArchivePool(maxEntries = 2)
+        val loader = buildComicsImageLoader(
+            context = PlatformContext.INSTANCE,
+            httpClient = OkHttpClient(),
+            coverThumbs = CoverThumbCache(File(root, "thumbs"), SkiaThumbEncoder),
+            readerCacheDir = File(root, "reader"),
+            diskCacheDir = File(root, "disk"),
+            diskCacheMaxBytes = 8L * 1024L * 1024L,
+            memoryCache = MemoryCache.Builder().maxSizeBytes(8L * 1024L * 1024L).build(),
+            fallbacksProvider = { emptyList() },
+        )
+        try {
+            val factory = ZipImageFetcher.Factory(pool)
+            val res1 = factory.create(ZipImageUri.encode(zipFile, "001.jpg").toUri(), Options(PlatformContext.INSTANCE), loader)!!
+                .fetch() as SourceFetchResult
+            val res2 = factory.create(ZipImageUri.encode(zipFile, "002.jpg").toUri(), Options(PlatformContext.INSTANCE), loader)!!
+                .fetch() as SourceFetchResult
+            assertThat(res1.source.source().readUtf8()).isEqualTo("page-one")
+            assertThat(res2.source.source().readUtf8()).isEqualTo("page-two")
+
+            // Overwrite archive with different size/mtime and verify pool invalidates stale handle.
+            ZipOutputStream(zipFile.outputStream().buffered()).use { zos ->
+                zos.putNextEntry(ZipEntry("001.jpg"))
+                zos.write("updated-page-one-content".toByteArray())
+                zos.closeEntry()
+            }
+            zipFile.setLastModified(System.currentTimeMillis() + 5_000L)
+
+            val updated = factory.create(ZipImageUri.encode(zipFile, "001.jpg").toUri(), Options(PlatformContext.INSTANCE), loader)!!
+                .fetch() as SourceFetchResult
+            assertThat(updated.source.source().readUtf8()).isEqualTo("updated-page-one-content")
+        } finally {
+            pool.clear()
+            loader.shutdown()
+        }
+    }
+
+    @Test
+    fun isAvifSourceDetectsMimeTypeAndHeaderBytes() {
+        val byMime = SourceFetchResult(
+            source = ImageSource(Buffer().write("not-header".toByteArray()), FileSystem.SYSTEM),
+            mimeType = "image/avif",
+            dataSource = DataSource.DISK,
+        )
+        assertThat(byMime.isAvifSource()).isTrue()
+
+        val ftypAvif = byteArrayOf(
+            0x00, 0x00, 0x00, 0x1C,
+            'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(),
+            'a'.code.toByte(), 'v'.code.toByte(), 'i'.code.toByte(), 'f'.code.toByte(),
+            0x00, 0x00, 0x00, 0x00,
+        )
+        val byHeader = SourceFetchResult(
+            source = ImageSource(Buffer().write(ftypAvif), FileSystem.SYSTEM),
+            mimeType = "application/octet-stream",
+            dataSource = DataSource.DISK,
+        )
+        assertThat(byHeader.isAvifSource()).isTrue()
+
+        val notAvif = SourceFetchResult(
+            source = ImageSource(Buffer().write("not-an-avif-image".toByteArray()), FileSystem.SYSTEM),
+            mimeType = "image/jpeg",
+            dataSource = DataSource.DISK,
+        )
+        assertThat(notAvif.isAvifSource()).isFalse()
+    }
+
+    @Test
+    fun extractCropImageTargetReadsPixelsLazily() {
+        val bmp = Bitmap().apply {
+            allocN32Pixels(4, 4)
+        }
+        try {
+            org.jetbrains.skia.Canvas(bmp).use { c ->
+                c.clear(0xFF112233.toInt())
+            }
+            bmp.setImmutable()
+            val target = extractCropImageTarget(bmp.asImage(shareable = true))
+            assertThat(target).isNotNull()
+            assertThat(target!!.width).isEqualTo(4)
+            assertThat(target.height).isEqualTo(4)
+            val pixel = target.withPixelReader { getPixel -> getPixel(2, 2) }
+            assertThat(pixel).isEqualTo(0xFF112233.toInt())
+        } finally {
+            bmp.close()
         }
     }
 

@@ -714,6 +714,77 @@ class SharedAppControllerTest {
         }
     }
 
+    @Test
+    fun localFolderMutationsWorkWhileAnotherSourceIsActive() = runBlocking {
+        // Active source starts as "stub", not LOCAL_SOURCE.
+        assertThat(controller.state.value.activeSourceId).isEqualTo("stub")
+
+        controller.addLibraryRootPath("/tmp/comics-dir")
+        assertThat(controller.state.value.libraryRoots).contains("/tmp/comics-dir")
+        assertThat(sourceSettings.libraryRoots()).contains("/tmp/comics-dir")
+
+        controller.removeLibraryRoot("/tmp/comics-dir")
+        assertThat(controller.state.value.libraryRoots).doesNotContain("/tmp/comics-dir")
+        assertThat(sourceSettings.libraryRoots()).doesNotContain("/tmp/comics-dir")
+    }
+
+    @Test
+    fun openNextEpisodeCancelsPendingDebouncedPageSaveBeforeMarkingCompleted() = runBlocking {
+        val loaded = withTimeout(5_000) { controller.state.first { it.items.isNotEmpty() } }
+        val series = loaded.items.first()
+        controller.openSeries(series)
+        val withEps = withTimeout(5_000) { controller.state.first { it.episodes.size == 2 } }
+        val ep1 = withEps.episodes.first { it.wrId == "ep1" }
+
+        controller.openEpisode(ep1)
+        withTimeout(5_000) { controller.state.first { it.readerImages.size == 3 } }
+
+        // Schedule a debounced non-completed save (page 1 of 3), then immediately advance to next episode.
+        controller.savePage(1, seenThroughPage = 1)
+        controller.openNextEpisode()
+
+        // Wait past the 400ms debounce window to ensure the cancelled debounce cannot overwrite completedPage.
+        delay(600)
+        val savedEp1 = store.getReadEpisode(series.workId(), "ep1")
+        assertThat(savedEp1).isNotNull()
+        assertThat(com.comics8.core.model.ReaderProgress.isCompleted(savedEp1!!.lastPage)).isTrue()
+    }
+
+    @Test
+    fun countIfNeededCountsReadEpisodesForLocalSourceInPercentageMode() = runBlocking {
+        val localWork = WorkId.local("series-1")
+        sourceSettings.setProgressDisplayMode(WorkId.LOCAL_SOURCE, com.comics8.core.model.ProgressDisplayMode.PERCENTAGE)
+        store.upsertReadEpisode(com.comics8.core.storage.ReadEpisodeRecord(WorkId.LOCAL_SOURCE, "series-1", "ep1", 10L, 0))
+        store.upsertReadEpisode(com.comics8.core.storage.ReadEpisodeRecord(WorkId.LOCAL_SOURCE, "series-1", "ep2", 20L, 0))
+
+        assertThat(controller.countIfNeeded(localWork)).isEqualTo(2)
+        assertThat(controller.countIfNeeded(listOf(localWork), WorkId.LOCAL_SOURCE)[localWork.storageKey()]).isEqualTo(2)
+    }
+
+    @Test
+    fun comicsAppGraphRegistersLocalSourceAndWiresSharedManagers() {
+        val graphRegistry = SourceRegistry()
+        val client = ToonClient(sources = { graphRegistry })
+        val graph = ComicsAppGraph.create(
+            localStore = store,
+            syncPrefs = prefs,
+            sourceSettings = sourceSettings,
+            registry = graphRegistry,
+            toonClient = client,
+            bindingManager = com.comics8.core.source.SourceBindingManager(),
+            downloadsDir = File(tempDir, "downloads"),
+            localLibraryIndexFile = File(tempDir, "local-idx.json"),
+            localRoots = { emptyList() },
+        )
+        try {
+            assertThat(graphRegistry.contains(WorkId.LOCAL_SOURCE)).isTrue()
+            assertThat(graph.repository.syncManager).isSameInstanceAs(graph.syncManager)
+            assertThat(graph.repository.downloadManager).isSameInstanceAs(graph.downloadManager)
+        } finally {
+            graph.close()
+        }
+    }
+
     private class StubSource(
         private val sourceId: String = "stub",
     ) : ComicSource {

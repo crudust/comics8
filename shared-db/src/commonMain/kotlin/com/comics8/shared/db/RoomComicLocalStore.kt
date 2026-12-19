@@ -79,6 +79,9 @@ class RoomComicLocalStore(
     override suspend fun countReaderSettings(): Int = readerSettingDao.count()
     override suspend fun getReaderSetting(workId: WorkId): ReaderSettingRecord? =
         readerSettingDao.getSetting(workId)?.toRecord()
+    override suspend fun getReaderSettingsByWorkIds(workIds: List<WorkId>): List<ReaderSettingRecord> =
+        queryByWorkIds(workIds, readerSettingDao::byToonIds) { it.workId().storageKey() }
+            .map { it.toRecord() }
     override suspend fun getAllReaderSettings(): List<ReaderSettingRecord> =
         readerSettingDao.all().map { it.toRecord() }
     override suspend fun getReaderSettingsSince(since: Long): List<ReaderSettingRecord> =
@@ -92,6 +95,9 @@ class RoomComicLocalStore(
     override suspend fun countReadEpisodes(): Int = readEpisodeDao.count()
     override suspend fun getReadEpisodes(workId: WorkId): List<ReadEpisodeRecord> =
         readEpisodeDao.getReadEpisodes(workId).map { it.toRecord() }
+    override suspend fun getReadEpisodesByWorkIds(workIds: List<WorkId>): List<ReadEpisodeRecord> =
+        queryByWorkIds(workIds, readEpisodeDao::byToonIds) { it.workId().storageKey() }
+            .map { it.toRecord() }
     override suspend fun getAllReadEpisodes(): List<ReadEpisodeRecord> =
         readEpisodeDao.all().map { it.toRecord() }
     override suspend fun getReadEpisodesSince(since: Long): List<ReadEpisodeRecord> =
@@ -171,39 +177,45 @@ class RoomComicLocalStore(
     }
     override suspend fun deleteTombstone(entityType: String, entityId: String) =
         tombstoneDao.delete(entityType, entityId)
+    override suspend fun deleteTombstones(entityType: String, entityIds: List<String>) {
+        if (entityIds.isEmpty()) return
+        entityIds.distinct().chunked(SQLITE_IN_CHUNK_SIZE).forEach { chunk ->
+            tombstoneDao.deleteByIds(entityType, chunk)
+        }
+    }
     override suspend fun deleteTombstonesOlderThan(cutoff: Long) =
         tombstoneDao.deleteOlderThan(cutoff)
 }
 
-fun FavoriteToon.toRecord() = FavoriteRecord(sourceId, id, title, thumbUrl, href, genre, updatedAt, savedAt)
-fun FavoriteRecord.toRoom() = FavoriteToon(sourceId, id, title, thumbUrl, href, genre, updatedAt, savedAt)
+private fun FavoriteToon.toRecord() = FavoriteRecord(sourceId, id, title, thumbUrl, href, genre, updatedAt, savedAt)
+private fun FavoriteRecord.toRoom() = FavoriteToon(sourceId, id, title, thumbUrl, href, genre, updatedAt, savedAt)
 
-fun SeenToon.toRecord() = SeenRecord(sourceId, id, title, updatedAt, firstSeenAt, lastSeenAt, notifiedKey)
-fun SeenRecord.toRoom() = SeenToon(sourceId, id, title, updatedAt, firstSeenAt, lastSeenAt, notifiedKey)
+private fun SeenToon.toRecord() = SeenRecord(sourceId, id, title, updatedAt, firstSeenAt, lastSeenAt, notifiedKey)
+private fun SeenRecord.toRoom() = SeenToon(sourceId, id, title, updatedAt, firstSeenAt, lastSeenAt, notifiedKey)
 
-fun ReadEpisode.toRecord() = ReadEpisodeRecord(sourceId, toonId, wrId, readAt, lastPage)
-fun ReadEpisodeRecord.toRoom() = ReadEpisode(sourceId, toonId, wrId, readAt, lastPage)
+private fun ReadEpisode.toRecord() = ReadEpisodeRecord(sourceId, toonId, wrId, readAt, lastPage)
+private fun ReadEpisodeRecord.toRoom() = ReadEpisode(sourceId, toonId, wrId, readAt, lastPage)
 
-fun ReadHistory.toRecord() = ReadHistoryRecord(
+private fun ReadHistory.toRecord() = ReadHistoryRecord(
     sourceId, toonId, toonTitle, toonThumbUrl, toonHref, lastWrId, lastEpisodeTitle, lastEpisodeHref,
     lastReadOrder, totalEpisodes, lastReadAt, nextWrId, nextEpisodeTitle, nextEpisodeHref, hasNew,
 )
-fun ReadHistoryRecord.toRoom() = ReadHistory(
+private fun ReadHistoryRecord.toRoom() = ReadHistory(
     sourceId, toonId, toonTitle, toonThumbUrl, toonHref, lastWrId, lastEpisodeTitle, lastEpisodeHref,
     lastReadOrder, totalEpisodes, lastReadAt, nextWrId, nextEpisodeTitle, nextEpisodeHref, hasNew,
 )
 
-fun ReaderSetting.toRecord() = ReaderSettingRecord(sourceId, toonId, viewMode, readDirection, splitMode, updatedAt)
-fun ReaderSettingRecord.toRoom() = ReaderSetting(sourceId, toonId, viewMode, readDirection, splitMode, updatedAt)
+private fun ReaderSetting.toRecord() = ReaderSettingRecord(sourceId, toonId, viewMode, readDirection, splitMode, updatedAt)
+private fun ReaderSettingRecord.toRoom() = ReaderSetting(sourceId, toonId, viewMode, readDirection, splitMode, updatedAt)
 
-fun DownloadedEpisode.toRecord() = DownloadedEpisodeRecord(
+private fun DownloadedEpisode.toRecord() = DownloadedEpisodeRecord(
     sourceId, toonId, wrId, toonTitle, toonThumbUrl, toonHref, episodeTitle, episodeHref,
     imageCount, totalBytes, downloadedAt, localDirPath,
 )
-fun DownloadedEpisodeRecord.toRoom() = DownloadedEpisode(
+private fun DownloadedEpisodeRecord.toRoom() = DownloadedEpisode(
     sourceId, toonId, wrId, toonTitle, toonThumbUrl, toonHref, episodeTitle, episodeHref,
     imageCount, totalBytes, downloadedAt, localDirPath,
 )
 
-fun ToonCatalogEntry.toRecord() = ToonCatalogRecord(sourceId, id, totalEpisodes, updatedAt, lastPage, pageSize, delta)
-fun ToonCatalogRecord.toRoom() = ToonCatalogEntry(sourceId, toonId, totalEpisodes, updatedAt, lastPage, pageSize, delta)
+private fun ToonCatalogEntry.toRecord() = ToonCatalogRecord(sourceId, id, totalEpisodes, updatedAt, lastPage, pageSize, delta)
+private fun ToonCatalogRecord.toRoom() = ToonCatalogEntry(sourceId, toonId, totalEpisodes, updatedAt, lastPage, pageSize, delta)

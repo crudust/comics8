@@ -32,6 +32,11 @@ interface ComicLocalStore {
     // --- Reader Settings ---
     suspend fun countReaderSettings(): Int
     suspend fun getReaderSetting(workId: WorkId): ReaderSettingRecord?
+    suspend fun getReaderSettingsByWorkIds(workIds: List<WorkId>): List<ReaderSettingRecord> {
+        if (workIds.isEmpty()) return emptyList()
+        val wanted = workIds.mapTo(HashSet(workIds.size)) { it.storageKey() }
+        return getAllReaderSettings().filter { it.workId().storageKey() in wanted }
+    }
     suspend fun getAllReaderSettings(): List<ReaderSettingRecord>
     suspend fun getReaderSettingsSince(since: Long): List<ReaderSettingRecord>
     suspend fun upsertReaderSetting(setting: ReaderSettingRecord)
@@ -40,6 +45,10 @@ interface ComicLocalStore {
     // --- Read Episodes ---
     suspend fun countReadEpisodes(): Int
     suspend fun getReadEpisodes(workId: WorkId): List<ReadEpisodeRecord>
+    suspend fun getReadEpisodesByWorkIds(workIds: List<WorkId>): List<ReadEpisodeRecord> {
+        if (workIds.isEmpty()) return emptyList()
+        return workIds.distinctBy { it.storageKey() }.flatMap { getReadEpisodes(it) }
+    }
     suspend fun getAllReadEpisodes(): List<ReadEpisodeRecord>
     suspend fun getReadEpisodesSince(since: Long): List<ReadEpisodeRecord>
     suspend fun getReadEpisode(workId: WorkId, wrId: String): ReadEpisodeRecord?
@@ -83,6 +92,9 @@ interface ComicLocalStore {
         items.forEach { recordTombstone(it.entityType, it.entityId, it.deletedAt) }
     }
     suspend fun deleteTombstone(entityType: String, entityId: String)
+    suspend fun deleteTombstones(entityType: String, entityIds: List<String>) {
+        entityIds.distinct().forEach { deleteTombstone(entityType, it) }
+    }
     suspend fun deleteTombstonesOlderThan(cutoff: Long)
 }
 

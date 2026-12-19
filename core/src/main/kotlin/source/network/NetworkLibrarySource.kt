@@ -15,6 +15,12 @@ import com.comics8.core.source.SourceHttp
 import com.comics8.core.source.SourceKind
 import com.comics8.core.source.local.NaturalSort
 import com.comics8.core.source.local.ZipImageNames
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.util.Base64
 
 class NetworkLibrarySource(
@@ -45,6 +51,14 @@ class NetworkLibrarySource(
     override val defaultProgressDisplayMode: com.comics8.core.model.ProgressDisplayMode =
         com.comics8.core.model.ProgressDisplayMode.READ_COUNT
 
+    private data class CachedRootListing(
+        val loadedAtMs: Long,
+        val works: List<NetworkListing>,
+    )
+
+    @Volatile
+    private var recentRootListing: CachedRootListing? = null
+
     init {
         NetworkSourceRuntime.register(id, backend)
     }
@@ -52,7 +66,7 @@ class NetworkLibrarySource(
     override fun useProxy(url: String): Boolean = false
 
     override suspend fun loadListing(catalogId: String, page: Int, http: SourceHttp): ListingPage {
-        val works = scan()
+        val works = scan(allowCachedRoot = page > 1)
         val ordered = when (catalogId.uppercase()) {
             // 최신순은 작품 폴더(또는 압축 파일) 자체의 수정일을 쓴다. 루트 목록만으로 결정되므로
             // 회차를 추가한 작품은 캐시 상태와 무관하게 항상 맨 앞으로 올라온다.
@@ -73,7 +87,9 @@ class NetworkLibrarySource(
     override suspend fun search(query: SearchQuery, http: SourceHttp): List<ToonItem> {
         val needle = query.text.trim()
         if (needle.isEmpty()) return emptyList()
-        return scan().filter { it.title.contains(needle, ignoreCase = true) }.map(::toItem)
+        return scan(allowCachedRoot = true)
+            .filter { it.title.contains(needle, ignoreCase = true) }
+            .map(::toItem)
     }
 
     override suspend fun loadEpisodes(item: ToonItem, page: Int, http: SourceHttp): EpisodePage {
@@ -152,14 +168,42 @@ class NetworkLibrarySource(
     /**
      * 그리드에 노출할 작품 목록.
      *
-     * 루트 목록은 매번 새로 읽는다(수정일이 항상 최신). 폴더를 하나씩 열어야 알 수 있는 "작품 종류와
-     * 썸네일용 첫 회차"만 [NetworkWorkIndex]에 캐시해, 변하지 않은 목록에서는 폴더를 다시 뒤지지 않는다.
+     * page 1에서는 루트 목록을 새로 읽어 수정일을 최신으로 유지하고, 페이지 이동/검색은 짧은 TTL의
+     * 메모리 캐시를 재사용한다. 각 폴더의 분류와 썸네일용 첫 회차는 폴더별 `(path, revision)`으로
+     * [NetworkWorkIndex]에 캐시해 변경된 폴더만 다시 조회한다.
      */
-    private fun scan(): List<NetworkListing> {
+    private suspend fun scan(allowCachedRoot: Boolean): List<NetworkListing> {
+        val now = System.currentTimeMillis()
+        if (allowCachedRoot) {
+            recentRootListing?.takeIf { now - it.loadedAtMs <= ROOT_CACHE_TTL_MS }?.let { return it.works }
+        }
         val root = backend.list("").sortedWith(compareBy(NaturalSort) { it.name })
-        val signature = NetworkWorkIndex.signature(root)
-        val cached = index?.load(signature)
-        val classified = LinkedHashMap<String, NetworkWorkShape>()
+        val cached = index?.loadEntries().orEmpty()
+        val folderNodes = root.filter { !ZipImageNames.isJunkName(it.name) && it.directory }
+        val toProbe = folderNodes.filter { child ->
+            val hit = cached[child.path]
+            hit == null || hit.folderRevision != child.revision
+        }
+        val probed: Map<String, NetworkWorkShape> = when {
+            toProbe.isEmpty() -> emptyMap()
+            toProbe.size <= PARALLEL_PROBE_THRESHOLD -> buildMap(toProbe.size) {
+                for (child in toProbe) {
+                    put(child.path, readFolder(child)?.toShape() ?: NetworkWorkShape(NetworkWorkKind.SKIP))
+                }
+            }
+            else -> coroutineScope {
+                val permits = Semaphore(PROBE_CONCURRENCY)
+                toProbe.map { child ->
+                    async(Dispatchers.IO) {
+                        permits.withPermit {
+                            child.path to (readFolder(child)?.toShape() ?: NetworkWorkShape(NetworkWorkKind.SKIP))
+                        }
+                    }
+                }.awaitAll().toMap()
+            }
+        }
+
+        val updatedCache = LinkedHashMap<String, CachedNetworkWorkEntry>(folderNodes.size)
         val works = ArrayList<NetworkListing>()
         for (child in root) {
             if (ZipImageNames.isJunkName(child.name)) continue
@@ -173,13 +217,17 @@ class NetworkLibrarySource(
                 }
                 continue
             }
-            val shape = cached?.get(child.path)
-                ?: (readFolder(child)?.toShape() ?: NetworkWorkShape(NetworkWorkKind.SKIP))
-                    .also { classified[child.path] = it }
+            val shape = probed[child.path]
+                ?: cached[child.path]?.shape
+                ?: NetworkWorkShape(NetworkWorkKind.SKIP)
+            updatedCache[child.path] = CachedNetworkWorkEntry(child.revision, shape)
             if (shape.kind == NetworkWorkKind.SKIP) continue
             works += listing(child, shape.kind, shape.episode)
         }
-        if (cached == null) index?.save(signature, classified)
+        if (index != null && (toProbe.isNotEmpty() || updatedCache.size != cached.size)) {
+            index.saveEntries(updatedCache)
+        }
+        recentRootListing = CachedRootListing(System.currentTimeMillis(), works)
         return works
     }
 
@@ -283,6 +331,9 @@ class NetworkLibrarySource(
 
     companion object {
         private const val PAGE_SIZE = 100
+        private const val ROOT_CACHE_TTL_MS = 15_000L
+        private const val PROBE_CONCURRENCY = 4
+        private const val PARALLEL_PROBE_THRESHOLD = 3
     }
 }
 

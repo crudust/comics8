@@ -184,6 +184,25 @@ class NetworkLibrarySourceTest {
             backend.setFolderModifiedAt("Alpha", 20_000L)
 
             assertThat(latestTitles(source)).containsExactly("Alpha", "Beta").inOrder()
+            // Per-folder NetworkWorkIndex must re-probe ONLY changed "Alpha", not unchanged "Beta".
+            assertThat(backend.listCalls).containsExactly("", "Alpha", "Beta", "", "Alpha").inOrder()
+        } finally {
+            NetworkSourceRuntime.remove(config.id)
+        }
+    }
+
+    @Test
+    fun searchReusesShortTtlRootListingCacheWithoutExtraNetworkList() = runBlocking {
+        val backend = FolderFs(linkedMapOf("Alpha" to 5_000L, "Beta" to 9_000L))
+        val config = testConfig("network-search-cache-test")
+        val index = NetworkWorkIndex(createTempDirectory("network-index").resolve("index.json").toFile())
+        val source = NetworkLibrarySource(config, backend, index)
+        try {
+            source.loadListing("LIBRARY", 1, ThrowingHttp)
+            val hits = source.search(com.comics8.core.source.SearchQuery("alp"), ThrowingHttp)
+
+            assertThat(hits.map { it.title }).containsExactly("Alpha")
+            assertThat(backend.listCalls).containsExactly("", "Alpha", "Beta").inOrder()
         } finally {
             NetworkSourceRuntime.remove(config.id)
         }

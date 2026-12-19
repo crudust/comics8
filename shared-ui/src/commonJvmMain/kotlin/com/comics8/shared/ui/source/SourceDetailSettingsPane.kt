@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -102,12 +103,26 @@ fun SourceDetailSettingsPane(
         }
     }
 
-    var currentProgressMode by remember {
+    var currentProgressMode by remember(source.id) {
         mutableStateOf(controller.getSourceProgressDisplayMode(source.id))
     }
 
-    var currentSortOrder by remember {
+    var currentSortOrder by remember(source.id) {
         mutableStateOf(controller.getSourceEpisodeSortOrder(source.id))
+    }
+
+    val resolvedRootLabels by produceState<Map<String, String>>(
+        initialValue = emptyMap(),
+        key1 = state.libraryRoots,
+        key2 = libraryRootLabel,
+    ) {
+        value = if (state.libraryRoots.isEmpty()) {
+            emptyMap()
+        } else {
+            withContext(Dispatchers.IO) {
+                state.libraryRoots.associateWith { root -> libraryRootLabel(root) }
+            }
+        }
     }
 
     var smbName by remember(netConfig) { mutableStateOf(netConfig?.name.orEmpty()) }
@@ -347,7 +362,7 @@ fun SourceDetailSettingsPane(
                                             )
                                             Spacer(Modifier.width(8.dp))
                                             Text(
-                                                text = libraryRootLabel(rootPathOrUri),
+                                                text = resolvedRootLabels[rootPathOrUri] ?: fallbackLibraryRootLabel(rootPathOrUri),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurface,
                                                 maxLines = 1,
@@ -622,7 +637,7 @@ fun SourceDetailSettingsPane(
 
     val pendingDeleteFolder = folderToDelete
     if (pendingDeleteFolder != null) {
-        val folderLabel = libraryRootLabel(pendingDeleteFolder)
+        val folderLabel = resolvedRootLabels[pendingDeleteFolder] ?: fallbackLibraryRootLabel(pendingDeleteFolder)
         AppConfirmDialog(
             title = strings.titleDisconnectFolder,
             message = strings.confirmDisconnectFolder(folderLabel),
@@ -684,4 +699,10 @@ private fun PrimarySaveButton(
         Spacer(Modifier.width(6.dp))
         Text(label, fontWeight = FontWeight.Bold)
     }
+}
+
+private fun fallbackLibraryRootLabel(raw: String): String {
+    if (!raw.contains("://")) return raw
+    val decoded = runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
+    return decoded.substringAfterLast(':').substringAfterLast('/').ifBlank { raw }
 }

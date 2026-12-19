@@ -1,5 +1,6 @@
 package com.comics8.desktop.data
 
+import com.comics8.core.data.SharedToonRepository
 import com.comics8.core.model.EpisodeListingTotal
 import com.comics8.core.model.EpisodeItem
 import com.comics8.core.model.EpisodePage
@@ -12,6 +13,7 @@ import com.comics8.core.network.ToonClient
 import com.comics8.core.source.ComicSource
 import com.comics8.core.source.RequestPolicy
 import com.comics8.core.source.SearchQuery
+import com.comics8.core.source.SourceBindingManager
 import com.comics8.core.source.SourceCatalog
 import com.comics8.core.source.SourceHttp
 import com.comics8.core.source.SourceRegistry
@@ -19,6 +21,8 @@ import com.comics8.core.source.WorkId
 import com.comics8.core.storage.ReadHistoryRecord
 import com.comics8.core.storage.ReaderSettingRecord
 import com.comics8.core.storage.ToonCatalogRecord
+import com.comics8.core.sync.BaseSyncManager
+import com.comics8.core.sync.StoreSyncStorageAdapter
 import com.comics8.shared.db.AppDatabase
 import com.comics8.shared.db.RoomComicLocalStore
 import com.comics8.shared.db.openDesktopDatabase
@@ -35,7 +39,7 @@ class DesktopToonRepositorySyncTest {
     private lateinit var dbFile: File
     private lateinit var db: AppDatabase
     private lateinit var store: RoomComicLocalStore
-    private lateinit var repository: DesktopToonRepository
+    private lateinit var repository: SharedToonRepository
 
     private class FakeSource : ComicSource {
         override val id: String = "test_source"
@@ -84,15 +88,17 @@ class DesktopToonRepositorySyncTest {
         store = RoomComicLocalStore(db)
         val source = FakeSource()
         val registry = SourceRegistry(listOf(source))
-        repository = DesktopToonRepository(
+        repository = SharedToonRepository(
             client = ToonClient(sources = { registry }),
-            database = db,
+            store = store,
+            sourceSettings = DesktopSourcePrefs,
             syncManager = null,
             downloadManager = null,
             now = { System.currentTimeMillis() },
             sources = registry,
             isSourceEnabled = { true },
             installedIds = { setOf("test_source") },
+            bindingManager = SourceBindingManager.desktopGlobal,
         )
     }
 
@@ -224,7 +230,11 @@ class DesktopToonRepositorySyncTest {
 
     @Test
     fun applyRemoteChangesRejectsStaleHistoryOrderAndCountsEpisodes() = runBlocking {
-        val adapter = DesktopSyncStorageAdapter(db)
+        val adapter = StoreSyncStorageAdapter(
+            store = store,
+            prefs = DesktopPropertiesPrefs(),
+            bindingManager = SourceBindingManager.desktopGlobal,
+        )
         val workId = WorkId("test_source", "toon-sync-test")
 
         // 로컬에 이미 104화 읽음 기록 (order = 104)
@@ -288,7 +298,11 @@ class DesktopToonRepositorySyncTest {
 
     @Test
     fun applyRemoteChangesAcceptsHigherHistoryOrder() = runBlocking {
-        val adapter = DesktopSyncStorageAdapter(db)
+        val adapter = StoreSyncStorageAdapter(
+            store = store,
+            prefs = DesktopPropertiesPrefs(),
+            bindingManager = SourceBindingManager.desktopGlobal,
+        )
         val workId = WorkId("test_source", "toon-sync-elevate")
 
         // 로컬에 103화 읽음 기록 (order = 103)
@@ -436,15 +450,17 @@ class DesktopToonRepositorySyncTest {
             episodeReturnCount = 199
         }
         val registry = SourceRegistry(listOf(source))
-        val repo = DesktopToonRepository(
+        val repo = SharedToonRepository(
             client = ToonClient(sources = { registry }),
-            database = db,
+            store = store,
+            sourceSettings = DesktopSourcePrefs,
             syncManager = null,
             downloadManager = null,
             now = { System.currentTimeMillis() },
             sources = registry,
             isSourceEnabled = { true },
             installedIds = { setOf("test_source") },
+            bindingManager = SourceBindingManager.desktopGlobal,
         )
         val item = ToonItem(
             id = "toon_two_pages",
@@ -476,15 +492,17 @@ class DesktopToonRepositorySyncTest {
             episodeReturnCount = 199
         }
         val registry = SourceRegistry(listOf(source))
-        val repo = DesktopToonRepository(
+        val repo = SharedToonRepository(
             client = ToonClient(sources = { registry }),
-            database = db,
+            store = store,
+            sourceSettings = DesktopSourcePrefs,
             syncManager = null,
             downloadManager = null,
             now = { System.currentTimeMillis() },
             sources = registry,
             isSourceEnabled = { true },
             installedIds = { setOf("test_source") },
+            bindingManager = SourceBindingManager.desktopGlobal,
         )
         val item = ToonItem(
             id = "toon_growing",
@@ -515,15 +533,17 @@ class DesktopToonRepositorySyncTest {
             episodeReturnCount = 199
         }
         val registry = SourceRegistry(listOf(source))
-        val repo = DesktopToonRepository(
+        val repo = SharedToonRepository(
             client = ToonClient(sources = { registry }),
-            database = db,
+            store = store,
+            sourceSettings = DesktopSourcePrefs,
             syncManager = null,
             downloadManager = null,
             now = { System.currentTimeMillis() },
             sources = registry,
             isSourceEnabled = { true },
             installedIds = { setOf("test_source") },
+            bindingManager = SourceBindingManager.desktopGlobal,
         )
         val item = ToonItem(
             id = "toon_same_pages",
@@ -554,15 +574,17 @@ class DesktopToonRepositorySyncTest {
             episodeReturnCount = 200
         }
         val registry = SourceRegistry(listOf(source))
-        val repo = DesktopToonRepository(
+        val repo = SharedToonRepository(
             client = ToonClient(sources = { registry }),
-            database = db,
+            store = store,
+            sourceSettings = DesktopSourcePrefs,
             syncManager = null,
             downloadManager = null,
             now = { System.currentTimeMillis() },
             sources = registry,
             isSourceEnabled = { true },
             installedIds = { setOf("test_source") },
+            bindingManager = SourceBindingManager.desktopGlobal,
         )
         val item = ToonItem(
             id = "toon_shrinking",
@@ -647,22 +669,28 @@ class DesktopToonRepositorySyncTest {
             }
             .build()
 
-        val mockSyncManager = DesktopSyncManager(
-            database = db,
+        val mockSyncManager = BaseSyncManager(
+            storage = StoreSyncStorageAdapter(
+                store = store,
+                prefs = DesktopPropertiesPrefs(),
+                bindingManager = SourceBindingManager.desktopGlobal,
+            ),
             client = okClient,
         )
 
         val source = FakeSource()
         val registry = SourceRegistry(listOf(source))
-        val repoWithSync = DesktopToonRepository(
+        val repoWithSync = SharedToonRepository(
             client = ToonClient(sources = { registry }),
-            database = db,
+            store = store,
+            sourceSettings = DesktopSourcePrefs,
             syncManager = mockSyncManager,
             downloadManager = null,
             now = { System.currentTimeMillis() },
             sources = registry,
             isSourceEnabled = { true },
             installedIds = { setOf("test_source") },
+            bindingManager = SourceBindingManager.desktopGlobal,
         )
 
         val item = ToonItem(
@@ -742,19 +770,28 @@ class DesktopToonRepositorySyncTest {
             }
             .build()
 
-        val mockSyncManager = DesktopSyncManager(database = db, client = okClient)
+        val mockSyncManager = BaseSyncManager(
+            storage = StoreSyncStorageAdapter(
+                store = store,
+                prefs = DesktopPropertiesPrefs(),
+                bindingManager = SourceBindingManager.desktopGlobal,
+            ),
+            client = okClient,
+        )
         // The listing really holds 80 episodes; only the server catalog is stale at 50.
         val source = FakeSource().apply { episodeReturnCount = 80 }
         val registry = SourceRegistry(listOf(source))
-        val repoWithSync = DesktopToonRepository(
+        val repoWithSync = SharedToonRepository(
             client = ToonClient(sources = { registry }),
-            database = db,
+            store = store,
+            sourceSettings = DesktopSourcePrefs,
             syncManager = mockSyncManager,
             downloadManager = null,
             now = { System.currentTimeMillis() },
             sources = registry,
             isSourceEnabled = { true },
             installedIds = { setOf("test_source") },
+            bindingManager = SourceBindingManager.desktopGlobal,
         )
 
         val workId = WorkId("test_source", "toon_higher_local")

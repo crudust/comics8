@@ -51,7 +51,6 @@ open class BaseSyncManager(
         val initialServerUrl = storage.getPreference(SyncConstants.KEY_SERVER_URL, SyncConstants.DEFAULT_SERVER_URL)
             ?: SyncConstants.DEFAULT_SERVER_URL
         val initialAutoSync = storage.getPreference(SyncConstants.KEY_AUTO_SYNC, "true")?.toBoolean() ?: true
-        val initialProxy = storage.getPreference(SyncConstants.KEY_USE_SERVER_PROXY, "false")?.toBoolean() ?: false
         val initialLastSyncedAt = storage.getPreference(SyncConstants.KEY_LAST_SYNCED_AT, "0")?.toLongOrNull() ?: 0L
 
         _syncState = MutableStateFlow(
@@ -59,12 +58,12 @@ open class BaseSyncManager(
                 syncKey = initialKey,
                 serverUrl = initialServerUrl,
                 autoSyncEnabled = initialAutoSync,
-                useServerProxy = initialProxy,
                 lastSyncedAt = initialLastSyncedAt,
             )
         )
 
-        applyProxyConfig(initialServerUrl, initialProxy)
+        toonClient?.proxyBaseUrl = SyncConstants.proxyBaseUrl(initialServerUrl)
+        toonClient?.serverProxySyncKey = initialKey
     }
 
     val syncState: StateFlow<SyncState> = _syncState.asStateFlow()
@@ -72,12 +71,6 @@ open class BaseSyncManager(
     override fun close() {
         debounceJob?.cancel()
         scope.cancel()
-    }
-
-    private fun applyProxyConfig(serverUrl: String, useProxy: Boolean) {
-        toonClient?.proxyBaseUrl = SyncConstants.proxyBaseUrl(serverUrl)
-        toonClient?.isProxyEnabled = useProxy
-        toonClient?.serverProxySyncKey = _syncState.value.syncKey
     }
 
     private fun getOrGenerateSyncKey(): String {
@@ -146,12 +139,6 @@ open class BaseSyncManager(
     fun setAutoSyncEnabled(enabled: Boolean) {
         storage.setPreference(SyncConstants.KEY_AUTO_SYNC, enabled.toString())
         _syncState.value = _syncState.value.copy(autoSyncEnabled = enabled)
-    }
-
-    fun setUseServerProxy(enabled: Boolean) {
-        storage.setPreference(SyncConstants.KEY_USE_SERVER_PROXY, enabled.toString())
-        toonClient?.isProxyEnabled = enabled
-        _syncState.value = _syncState.value.copy(useServerProxy = enabled)
     }
 
     fun triggerDebouncedPush() {
@@ -246,29 +233,11 @@ open class BaseSyncManager(
         }
     }
 
-    suspend fun syncPush(): SyncResult {
-        debounceJob?.cancel()
-        return exclusiveSync(SyncResult(false, "이미 동기화 진행 중입니다.")) {
-            syncPushInternal()
-        }
-    }
-
-    suspend fun syncPull(): SyncResult = exclusiveSync(SyncResult(false, "이미 동기화 진행 중입니다.")) {
-        syncPullInternal(isSilent = false)
-    }
-
-    suspend fun syncDelta(): SyncResult {
-        debounceJob?.cancel()
-        return exclusiveSync(SyncResult(false, "이미 동기화 진행 중입니다.")) {
-            syncDeltaInternal(isSilent = false)
-        }
-    }
-
     suspend fun syncFull(): SyncResult {
         debounceJob?.cancel()
         return exclusiveSync(SyncResult(false, "이미 동기화 진행 중입니다.")) {
             val pullRes = syncPullInternal(isSilent = false)
-            if (!pullRes.success && !pullRes.message.contains("데이터가 없습니다")) {
+            if (!pullRes.success) {
                 return@exclusiveSync pullRes
             }
             syncPushInternal()
@@ -471,7 +440,7 @@ open class BaseSyncManager(
             val favCount = json.optInt("favorites", 0)
             val histCount = json.optInt("history", 0)
             val epCount = json.optInt("readEpisodes", json.optInt("episodes", 0))
-            val serverTime = json.optLong("serverTime", System.currentTimeMillis())
+            val serverTime = json.optLong("serverTime", json.optLong("savedAt", System.currentTimeMillis()))
 
             storage.setPreference(SyncConstants.KEY_LAST_SYNCED_AT, serverTime.toString())
             storage.setPreference(SyncConstants.KEY_LAST_LOCAL_SYNC_AT, localPushStartedAt.toString())
@@ -501,70 +470,87 @@ open class BaseSyncManager(
         if (items.isEmpty() && updates.isEmpty()) return@withContext emptyList()
         val state = _syncState.value
         val url = SyncConstants.catalogBatchUrl(state.serverUrl)
-        try {
-            val payload = JSONObject().apply {
-                if (items.isNotEmpty()) {
-                    put("items", org.json.JSONArray().apply {
-                        items.take(200).forEach { workId ->
-                            put(JSONObject().apply {
-                                put("sourceId", workId.sourceId)
-                                put("toonId", workId.toonId)
-                            })
+        val itemChunks = if (items.isEmpty()) emptyList() else items.chunked(CATALOG_BATCH_LIMIT)
+        val updateChunks = if (updates.isEmpty()) emptyList() else updates.chunked(CATALOG_BATCH_LIMIT)
+        val chunkCount = maxOf(itemChunks.size, updateChunks.size)
+        val results = mutableListOf<SyncCatalogWire>()
+        for (i in 0 until chunkCount) {
+            val itemChunk = itemChunks.getOrElse(i) { emptyList() }
+            val updateChunk = updateChunks.getOrElse(i) { emptyList() }
+            try {
+                val payload = JSONObject().apply {
+                    if (itemChunk.isNotEmpty()) {
+                        put("items", org.json.JSONArray().apply {
+                            itemChunk.forEach { workId ->
+                                put(JSONObject().apply {
+                                    put("sourceId", workId.sourceId)
+                                    put("toonId", workId.toonId)
+                                })
+                            }
+                        })
+                    }
+                    if (updateChunk.isNotEmpty()) {
+                        put("updates", updateChunk.toCatalogJsonArray())
+                    }
+                }
+                val reqBody = payload.toString().toRequestBody(JSON_MEDIA_TYPE)
+                val req = Request.Builder()
+                    .url(url)
+                    .post(reqBody)
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val json = JSONObject(resp.body?.string().orEmpty())
+                    val arr = json.optJSONArray("catalog") ?: return@use
+                    for (idx in 0 until arr.length()) {
+                        val obj = arr.getJSONObject(idx)
+                        val wire = SyncCatalogWire(
+                            sourceId = obj.optString("sourceId"),
+                            toonId = obj.optString("toonId"),
+                            totalEpisodes = obj.optInt("totalEpisodes", 0),
+                            updatedAt = obj.optLong("updatedAt", 0L),
+                            lastPage = obj.optInt("lastPage", 0),
+                            pageSize = obj.optInt("pageSize", 0),
+                            delta = obj.optInt("delta", 0),
+                        )
+                        if (wire.total() != null && wire.sourceId.isNotBlank() && wire.toonId.isNotBlank()) {
+                            results.add(wire)
                         }
-                    })
+                    }
                 }
-                if (updates.isNotEmpty()) {
-                    put("updates", updates.toCatalogJsonArray())
-                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
             }
-            val reqBody = payload.toString().toRequestBody(JSON_MEDIA_TYPE)
-            val req = Request.Builder()
-                .url(url)
-                .post(reqBody)
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext emptyList()
-                val json = JSONObject(resp.body?.string().orEmpty())
-                val arr = json.optJSONArray("catalog") ?: return@withContext emptyList()
-                List(arr.length()) { idx ->
-                    val obj = arr.getJSONObject(idx)
-                    SyncCatalogWire(
-                        sourceId = obj.optString("sourceId"),
-                        toonId = obj.optString("toonId"),
-                        totalEpisodes = obj.optInt("totalEpisodes", 0),
-                        updatedAt = obj.optLong("updatedAt", 0L),
-                        lastPage = obj.optInt("lastPage", 0),
-                        pageSize = obj.optInt("pageSize", 0),
-                        delta = obj.optInt("delta", 0),
-                    )
-                }.filter { it.total() != null && it.sourceId.isNotBlank() && it.toonId.isNotBlank() }
-            }
-        } catch (_: Exception) {
-            emptyList()
         }
+        results
     }
 
     suspend fun reportCatalog(entries: List<SyncCatalogWire>) = withContext(Dispatchers.IO) {
         if (entries.isEmpty()) return@withContext
         val state = _syncState.value
         val url = SyncConstants.catalogReportUrl(state.serverUrl)
-        try {
-            val payload = JSONObject().apply {
-                put("updates", entries.toCatalogJsonArray())
+        for (chunk in entries.chunked(CATALOG_BATCH_LIMIT)) {
+            try {
+                val payload = JSONObject().apply {
+                    put("updates", chunk.toCatalogJsonArray())
+                }
+                val reqBody = payload.toString().toRequestBody(JSON_MEDIA_TYPE)
+                val req = Request.Builder()
+                    .url(url)
+                    .post(reqBody)
+                    .build()
+                client.newCall(req).execute().close()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
             }
-            val reqBody = payload.toString().toRequestBody(JSON_MEDIA_TYPE)
-            val req = Request.Builder()
-                .url(url)
-                .post(reqBody)
-                .build()
-            client.newCall(req).execute().close()
-        } catch (_: Exception) {
         }
     }
 
     private fun List<SyncCatalogWire>.toCatalogJsonArray(): org.json.JSONArray =
         org.json.JSONArray().apply {
-            this@toCatalogJsonArray.take(200).forEach { entry ->
+            this@toCatalogJsonArray.forEach { entry ->
                 put(JSONObject().apply {
                     put("sourceId", entry.sourceId)
                     put("toonId", entry.toonId)
@@ -629,6 +615,7 @@ open class BaseSyncManager(
     }
 
     companion object {
+        private const val CATALOG_BATCH_LIMIT = 200
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         fun defaultHttpClient(baseClient: OkHttpClient? = null): OkHttpClient =

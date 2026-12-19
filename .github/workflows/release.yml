@@ -17,6 +17,8 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag }}
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -30,7 +32,11 @@ jobs:
 
       - name: Build macOS App
         run: |
-          ./gradlew :desktop:createDistributable --no-daemon
+          TARGET_OS="macos-arm64"
+          if [ "$(uname -m)" = "x86_64" ]; then
+            TARGET_OS="macos-x64"
+          fi
+          ./gradlew :desktop:createDistributable -Pcomics8.targetOs="${TARGET_OS}" --no-daemon
 
       - name: Package macOS App to Zip
         run: |
@@ -52,6 +58,8 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag }}
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -70,7 +78,7 @@ jobs:
 
       - name: Build Windows Portable Zip
         run: |
-          ./gradlew :desktop:packageWindowsZip --no-daemon
+          ./gradlew :desktop:packageWindowsZip -Pcomics8.targetOs=windows-x64 --no-daemon
           mkdir -p "$GITHUB_WORKSPACE/release-artifacts"
           cp desktop/build/compose/binaries/main/Comics8-win.zip "$GITHUB_WORKSPACE/release-artifacts/"
 

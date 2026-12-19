@@ -1,6 +1,7 @@
 package com.comics8.core.model
 
 import com.comics8.core.source.local.NaturalSort
+import java.time.LocalDate
 
 enum class EpisodeSortOrder(val key: String) {
     DEFAULT("default"),
@@ -22,12 +23,22 @@ fun List<EpisodeItem>.sortedWithOrder(order: EpisodeSortOrder): List<EpisodeItem
     EpisodeSortOrder.DEFAULT -> this
     EpisodeSortOrder.NAME_ASC -> sortedWith(compareBy(NaturalSort) { it.title })
     EpisodeSortOrder.NAME_DESC -> sortedWith(compareByDescending(NaturalSort) { it.title })
-    EpisodeSortOrder.DATE_DESC -> sortedWith(
-        compareByDescending<EpisodeItem> { it.mtime ?: (UpdateDates.parseScore(it.date).takeIf { s -> s > 0L }) ?: 0L }
-            .thenByDescending(NaturalSort) { it.title }
-    )
-    EpisodeSortOrder.DATE_ASC -> sortedWith(
-        compareBy<EpisodeItem> { it.mtime ?: (UpdateDates.parseScore(it.date).takeIf { s -> s > 0L }) ?: Long.MAX_VALUE }
-            .thenBy(NaturalSort) { it.title }
-    )
+    EpisodeSortOrder.DATE_DESC -> {
+        val today = LocalDate.now()
+        map { it to (it.mtime ?: UpdateDates.parseScore(it.date, today).takeIf { s -> s > 0L } ?: 0L) }
+            .sortedWith(
+                compareByDescending<Pair<EpisodeItem, Long>> { it.second }
+                    .thenByDescending(NaturalSort) { it.first.title },
+            )
+            .map { it.first }
+    }
+    EpisodeSortOrder.DATE_ASC -> {
+        val today = LocalDate.now()
+        map { it to (it.mtime ?: UpdateDates.parseScore(it.date, today).takeIf { s -> s > 0L } ?: Long.MAX_VALUE) }
+            .sortedWith(
+                compareBy<Pair<EpisodeItem, Long>> { it.second }
+                    .thenBy(NaturalSort) { it.first.title },
+            )
+            .map { it.first }
+    }
 }

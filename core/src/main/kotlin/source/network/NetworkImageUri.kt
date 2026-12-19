@@ -31,13 +31,7 @@ object NetworkImageUri {
         if (zipEntry != null) json.put("entry", zipEntry)
         if (preview != null) json.put("preview", preview.name)
         if (revision != FileRevision.UNKNOWN) {
-            json.put(
-                "revision",
-                JSONObject()
-                    .put("sizeBytes", revision.sizeBytes)
-                    .put("modifiedAtEpochMs", revision.modifiedAtEpochMs)
-                    .put("entityTag", revision.entityTag),
-            )
+            json.put("revision", revision.toJson())
         }
         if (thumbnailPx > 0) json.put("thumbnailPx", thumbnailPx)
         val payload = Base64.getUrlEncoder().withoutPadding()
@@ -55,13 +49,8 @@ object NetworkImageUri {
             val entry = json.optString("entry").ifBlank { null }
             val preview = json.optString("preview").takeIf(String::isNotBlank)
                 ?.let { PreviewKind.valueOf(it) }
-            val revision = json.optJSONObject("revision")?.let {
-                FileRevision(
-                    sizeBytes = it.getLong("sizeBytes"),
-                    modifiedAtEpochMs = it.getLong("modifiedAtEpochMs"),
-                    entityTag = it.optString("entityTag").ifBlank { null },
-                )
-            } ?: FileRevision.UNKNOWN
+            val revision = json.optJSONObject("revision")?.let(FileRevision::fromJson)
+                ?: FileRevision.UNKNOWN
             val thumbnailPx = json.optInt("thumbnailPx")
             if (!source.startsWith("network-") || path.isBlank()) null else {
                 Ref(source, path, entry, preview, revision, thumbnailPx)

@@ -1,9 +1,9 @@
 package com.comics8.core.source.local
 
-import java.io.Closeable
 import java.io.File
 import java.io.FilterInputStream
 import java.io.InputStream
+import java.util.Enumeration
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
@@ -31,31 +31,22 @@ class ZipArchive(file: File) : ComicArchive {
         zip.close()
     }
 
-    private fun listImageEntries(): List<String> {
-        val names = ArrayList<String>()
-        val entries = zip.entries()
-        while (entries.hasMoreElements()) {
-            val entry = entries.nextElement()
-            if (entry.isDirectory) continue
-            val normalized = tryNormalizeZipEntry(entry.name) ?: continue
-            if (!ZipImageNames.isImageEntry(normalized)) continue
-            names += normalized
-        }
-        names.sortWith(NaturalSort)
-        return names
-    }
+    private fun listImageEntries(): List<String> =
+        collectImageEntryNames(
+            entries = zip.entries(),
+            isDirectory = { it.isDirectory },
+            nameOf = { it.name },
+        )
 
-    private fun findEntry(normalized: String, requested: String): ZipEntry? {
-        zip.getEntry(requested)?.let { return it }
-        zip.getEntry(normalized)?.let { return it }
-        val entries = zip.entries()
-        while (entries.hasMoreElements()) {
-            val entry = entries.nextElement()
-            val name = tryNormalizeZipEntry(entry.name) ?: continue
-            if (name == normalized) return entry
-        }
-        return null
-    }
+    private fun findEntry(normalized: String, requested: String): ZipEntry? =
+        findZipEntry(
+            requested = requested,
+            normalized = normalized,
+            lookupByName = { zip.getEntry(it) },
+            entries = { zip.entries() },
+            isDirectory = { it.isDirectory },
+            nameOf = { it.name },
+        )
 
     internal class CappedInputStream(
         inner: InputStream,
@@ -110,5 +101,43 @@ class ZipArchive(file: File) : ComicArchive {
             } catch (_: IllegalArgumentException) {
                 null
             }
+
+        internal fun <E> collectImageEntryNames(
+            entries: Enumeration<out E>,
+            isDirectory: (E) -> Boolean,
+            nameOf: (E) -> String,
+        ): List<String> {
+            val names = ArrayList<String>()
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                if (isDirectory(entry)) continue
+                val normalized = tryNormalizeZipEntry(nameOf(entry)) ?: continue
+                if (!ZipImageNames.isImageEntry(normalized)) continue
+                names += normalized
+            }
+            names.sortWith(NaturalSort)
+            return names
+        }
+
+        internal fun <E> findZipEntry(
+            requested: String,
+            normalized: String,
+            lookupByName: (String) -> E?,
+            entries: () -> Enumeration<out E>,
+            isDirectory: (E) -> Boolean,
+            nameOf: (E) -> String,
+        ): E? {
+            lookupByName(requested)?.let { return it }
+            lookupByName(normalized)?.let { return it }
+            val enumeration = entries()
+            while (enumeration.hasMoreElements()) {
+                val entry = enumeration.nextElement()
+                if (isDirectory(entry)) continue
+                val raw = nameOf(entry)
+                val candidate = tryNormalizeZipEntry(raw) ?: raw
+                if (candidate == normalized || candidate == requested) return entry
+            }
+            return null
+        }
     }
 }

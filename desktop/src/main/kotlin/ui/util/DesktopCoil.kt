@@ -14,6 +14,7 @@ import com.comics8.shared.image.SkiaAvifCoilDecoder
 import com.comics8.shared.image.SkiaReaderTileDecoder
 import com.comics8.shared.image.SkiaThumbEncoder
 import com.comics8.shared.image.SkiaTileSourceCache
+import com.comics8.shared.image.ZipImageFetcher
 import com.comics8.shared.image.buildComicsImageLoader
 import okhttp3.OkHttpClient
 import org.jetbrains.skia.Graphics
@@ -89,30 +90,25 @@ object DesktopCoil {
         AvifDecoder.onMemoryPressure = ::relieveMemoryPressure
         if (singletonRegistered.compareAndSet(false, true)) {
             SingletonImageLoader.setSafe { this.imageLoader ?: next }
+        } else {
+            SingletonImageLoader.setUnsafe(next)
         }
         previous?.shutdown()
     }
 
     fun relieveMemoryPressure() {
-        SkiaTileSourceCache.clear()
-        memoryCache.trimToSize(memoryCache.maxSize / ImageCacheConfig.MEMORY_CACHE_TRIM_DIVISOR)
-        ReaderCropRectCache.clear()
-        runCatching { Graphics.purgeAllCaches() }
+        trimMemory()
         System.gc()
     }
 
     fun clearMemory() {
         memoryCache.clear()
-        ReaderCropRectCache.clear()
-        SkiaTileSourceCache.clear()
-        runCatching { Graphics.purgeAllCaches() }
+        purgeAuxiliaryCaches()
     }
 
     fun trimMemory() {
         memoryCache.trimToSize(memoryCache.maxSize / ImageCacheConfig.MEMORY_CACHE_TRIM_DIVISOR)
-        ReaderCropRectCache.clear()
-        SkiaTileSourceCache.clear()
-        runCatching { Graphics.purgeAllCaches() }
+        purgeAuxiliaryCaches()
     }
 
     fun clearFailures() {
@@ -121,11 +117,18 @@ object DesktopCoil {
 
     fun close() {
         AvifDecoder.onMemoryPressure = null
-        memoryCache.clear()
-        ReaderCropRectCache.clear()
-        SkiaTileSourceCache.clear()
-        runCatching { Graphics.purgeAllCaches() }
+        clearMemory()
         imageLoader?.shutdown()
         imageLoader = null
+        if (singletonRegistered.compareAndSet(true, false)) {
+            SingletonImageLoader.reset()
+        }
+    }
+
+    private fun purgeAuxiliaryCaches() {
+        ReaderCropRectCache.clear()
+        SkiaTileSourceCache.clear()
+        ZipImageFetcher.clearCache()
+        runCatching { Graphics.purgeAllCaches() }
     }
 }

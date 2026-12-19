@@ -18,14 +18,12 @@ import coil3.size.Size
 import com.comics8.core.image.ImageCacheConfig
 
 /**
- * Platform UI actions needed by shared composables (clipboard, toast notifications, external URLs).
+ * Platform UI actions needed by shared composables (clipboard and toast notifications).
  */
 interface PlatformUiBridge {
     fun copyToClipboard(label: String, text: String)
 
     fun showToast(message: String)
-
-    fun openUrl(url: String) {}
 }
 
 val LocalPlatformUiBridge = staticCompositionLocalOf<PlatformUiBridge> {

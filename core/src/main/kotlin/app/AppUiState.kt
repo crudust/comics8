@@ -93,9 +93,7 @@ data class AppUiState(
     val downloadedWrIds: Set<String> = emptySet(),
     val downloadProgress: DownloadProgressState = DownloadProgressState(),
     val sourceRegistry: SourceRegistry = SourceRegistry(),
-    val showAddSourceSheet: Boolean = false,
     val libraryRoots: List<String> = emptyList(),
-    val pendingLibraryTreePick: Boolean = false,
     val sourceError: String? = null,
     val networkDraft: NetworkSourceConfig? = null,
     val networkTesting: Boolean = false,
@@ -109,9 +107,6 @@ data class AppUiState(
     val volumePageTurnEnabled: Boolean = false,
     val showViewerOptions: Boolean = false,
 ) {
-    val screenWidthDp: Int get() = viewportWidthDp
-    val screenHeightDp: Int get() = viewportHeightDp
-
     val isSearch: Boolean get() = searchQuery != null
 
     /** Mode that actually renders the reader; [ViewMode.AUTO] resolves from viewport and page shapes. */

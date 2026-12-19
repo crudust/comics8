@@ -27,7 +27,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,7 +43,6 @@ import com.comics8.core.app.AppUiState
 import com.comics8.core.app.SharedAppController
 import com.comics8.core.model.BrowseTab
 import com.comics8.core.model.ToonItem
-import com.comics8.core.source.SourceRegistry
 import com.comics8.core.source.WorkId
 import com.comics8.shared.ui.ComicImage
 import com.comics8.shared.ui.components.AppBadge
@@ -50,7 +52,6 @@ import com.comics8.shared.ui.components.EmptySourcePane
 import com.comics8.shared.ui.components.ErrorPane
 import com.comics8.shared.ui.components.LoadingPane
 import com.comics8.shared.ui.components.PageBar
-import com.comics8.shared.ui.components.sourceChipLabel
 import com.comics8.shared.ui.icons.StarBorder
 import com.comics8.shared.ui.theme.AppTheme
 import com.comics8.shared.ui.theme.LocalStrings
@@ -104,8 +105,6 @@ fun BrowsePane(
                     viewportWidthDp = state.viewportWidthDp,
                     onOpen = controller::onListingOpen,
                     onToggleFavorite = { controller.toggleFavorite(it) },
-                    showSourceChip = false,
-                    sourceRegistry = state.sourceRegistry,
                     refreshEpoch = state.refreshEpoch,
                     modifier = modifier.fillMaxSize(),
                 )
@@ -160,8 +159,6 @@ fun BrowsePane(
                         viewportWidthDp = state.viewportWidthDp,
                         onOpen = controller::onListingOpen,
                         onToggleFavorite = { controller.toggleFavorite(it) },
-                        showSourceChip = false,
-                        sourceRegistry = state.sourceRegistry,
                         refreshEpoch = state.refreshEpoch,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                     )
@@ -243,12 +240,12 @@ fun ListingGrid(
     gridState: LazyGridState = rememberLazyGridState(),
     scrollToTopTrigger: Int = 0,
     viewportWidthDp: Int = 0,
-    showSourceChip: Boolean = false,
-    sourceRegistry: SourceRegistry,
     refreshEpoch: Long = 0L,
 ) {
+    var lastSeenTrigger by remember { mutableIntStateOf(scrollToTopTrigger) }
     LaunchedEffect(scrollToTopTrigger) {
-        if (scrollToTopTrigger > 0) {
+        if (scrollToTopTrigger > lastSeenTrigger) {
+            lastSeenTrigger = scrollToTopTrigger
             gridState.scrollToItem(0)
         }
     }
@@ -273,8 +270,6 @@ fun ListingGrid(
                 item = item,
                 onClick = { onOpen(item) },
                 onToggleFavorite = { onToggleFavorite(item) },
-                showSourceChip = showSourceChip,
-                sourceRegistry = sourceRegistry,
                 refreshEpoch = refreshEpoch,
             )
         }
@@ -287,8 +282,6 @@ fun ToonCard(
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
     modifier: Modifier = Modifier,
-    showSourceChip: Boolean = false,
-    sourceRegistry: SourceRegistry,
     refreshEpoch: Long = 0L,
 ) {
     val strings = LocalStrings.current
@@ -316,19 +309,14 @@ fun ToonCard(
                 refreshEpoch = refreshEpoch,
                 modifier = Modifier.fillMaxSize(),
             )
-            if (item.isNew || showSourceChip) {
+            if (item.isNew) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(6.dp),
                 ) {
-                    if (showSourceChip) {
-                        AppBadge(sourceChipLabel(item.sourceId, sourceRegistry, strings))
-                    }
-                    if (item.isNew) {
-                        AppBadge("NEW")
-                    }
+                    AppBadge("NEW")
                 }
             }
             val progress = item.readProgress

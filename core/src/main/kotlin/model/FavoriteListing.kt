@@ -1,5 +1,7 @@
 package com.comics8.core.model
 
+import java.time.LocalDate
+
 object FavoriteListing {
     /**
      * Orders favorites by update date score descending,
@@ -7,8 +9,10 @@ object FavoriteListing {
      */
     fun assemble(localFavorites: List<ToonItem>): List<ToonItem> {
         if (localFavorites.isEmpty()) return emptyList()
+        val today = LocalDate.now()
         return localFavorites
-            .sortedByDescending { UpdateDates.parseScore(it.updatedAt) }
-            .map { it.copy(isFavorite = true) }
+            .map { it to UpdateDates.parseScore(it.updatedAt, today) }
+            .sortedByDescending { it.second }
+            .map { it.first.copy(isFavorite = true) }
     }
 }

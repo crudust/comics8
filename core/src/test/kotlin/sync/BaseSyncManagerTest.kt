@@ -328,4 +328,105 @@ class BaseSyncManagerTest {
         assertThat(res?.success).isTrue()
         assertThat(requestCount).isEqualTo(1)
     }
+
+    @Test
+    fun syncFullReadsSavedAtFallbackAndReadEpisodesFromPushResponse() = runBlocking {
+        val okClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val body = if (req.method == "GET") {
+                    JSONObject()
+                        .put("version", 2)
+                        .put("exportedAt", 1700000001000L)
+                        .put("favorites", org.json.JSONArray())
+                        .put("history", org.json.JSONArray())
+                        .toString()
+                } else {
+                    JSONObject()
+                        .put("status", "success")
+                        .put("savedAt", 1700000012345L)
+                        .put("favorites", 3)
+                        .put("history", 4)
+                        .put("readEpisodes", 27)
+                        .toString()
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val manager = BaseSyncManager(storage = storage, client = okClient)
+        try {
+            val result = manager.syncFull()
+            assertThat(result.success).isTrue()
+            assertThat(result.favoritesCount).isEqualTo(3)
+            assertThat(result.historyCount).isEqualTo(4)
+            assertThat(result.episodesCount).isEqualTo(27)
+            assertThat(manager.syncState.value.lastSyncedAt).isEqualTo(1700000012345L)
+            assertThat(storage.getPreference(SyncConstants.KEY_LAST_SYNCED_AT, null)).isEqualTo("1700000012345")
+        } finally {
+            manager.close()
+        }
+    }
+
+    @Test
+    fun fetchCatalogBatchAndReportCatalogChunkBeyond200Items() = runBlocking {
+        val batchSizes = mutableListOf<Int>()
+        val reportSizes = mutableListOf<Int>()
+        val okClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val buffer = okio.Buffer()
+                req.body?.writeTo(buffer)
+                val reqJson = JSONObject(buffer.readUtf8())
+                val respBody = if (req.url.encodedPath.endsWith("/catalog/batch")) {
+                    val items = reqJson.optJSONArray("items")
+                    batchSizes.add(items?.length() ?: 0)
+                    val out = org.json.JSONArray()
+                    for (i in 0 until (items?.length() ?: 0)) {
+                        val it = items!!.getJSONObject(i)
+                        out.put(
+                            JSONObject()
+                                .put("sourceId", it.getString("sourceId"))
+                                .put("toonId", it.getString("toonId"))
+                                .put("totalEpisodes", 10)
+                                .put("updatedAt", 100L)
+                                .put("lastPage", 1)
+                                .put("pageSize", 20)
+                                .put("delta", 0),
+                        )
+                    }
+                    JSONObject().put("catalog", out).toString()
+                } else {
+                    reportSizes.add(reqJson.optJSONArray("updates")?.length() ?: 0)
+                    "{}"
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(respBody.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val manager = BaseSyncManager(storage = storage, client = okClient)
+        try {
+            val ids = (1..250).map { com.comics8.core.source.WorkId("eleven", "t$it") }
+            val fetched = manager.fetchCatalogBatch(ids)
+            assertThat(batchSizes).containsExactly(200, 50).inOrder()
+            assertThat(fetched).hasSize(250)
+
+            manager.reportCatalog(fetched)
+            assertThat(reportSizes).containsExactly(200, 50).inOrder()
+        } finally {
+            manager.close()
+        }
+    }
 }

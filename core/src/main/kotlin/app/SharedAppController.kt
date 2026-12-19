@@ -224,6 +224,7 @@ class SharedAppController(
     }
 
     fun openSettings(category: SettingsCategory? = null) {
+        historyDownloads.cancelContinueHistoryJob()
         readerSession.cancelReaderJob()
         browseSearch.cancelEpisodeJob()
         val notifEnabled = platform.initialNotificationEnabled()
@@ -251,6 +252,7 @@ class SharedAppController(
     }
 
     fun openSourceManager() {
+        historyDownloads.cancelContinueHistoryJob()
         readerSession.cancelReaderJob()
         browseSearch.cancelEpisodeJob()
         _state.update { it.copy(screen = AppScreen.SourceManager) }
@@ -280,10 +282,6 @@ class SharedAppController(
         }
         if (current.showDownloadOptions) {
             closeDownloadOptions()
-            return true
-        }
-        if (current.showAddSourceSheet) {
-            dismissAddSourceSheet()
             return true
         }
         if (current.networkDraft != null) {
@@ -427,7 +425,7 @@ class SharedAppController(
     }
 
     internal suspend fun countIfNeeded(workId: WorkId): Int {
-        if (!sourceSettings.progressDisplayMode(workId.sourceId).requiresReadCount) {
+        if (!sourceSettings.progressDisplayMode(workId.sourceId).requiresReadCount(workId.sourceId)) {
             return 0
         }
         return repository.countReadEpisodes(workId)
@@ -435,7 +433,7 @@ class SharedAppController(
 
     internal suspend fun countIfNeeded(workIds: List<WorkId>, sourceId: String): Map<String, Int> {
         if (workIds.isEmpty()) return emptyMap()
-        if (!sourceSettings.progressDisplayMode(sourceId).requiresReadCount) {
+        if (!sourceSettings.progressDisplayMode(sourceId).requiresReadCount(sourceId)) {
             return emptyMap()
         }
         return repository.countReadEpisodes(workIds)
@@ -460,8 +458,6 @@ class SharedAppController(
     // --- Source management facade ---
     fun setActiveSource(sourceId: String) = sourceManagement.setActiveSource(sourceId)
     fun setSourceEnabled(sourceId: String, enabled: Boolean) = sourceManagement.setSourceEnabled(sourceId, enabled)
-    fun openAddSourceSheet() = sourceManagement.openAddSourceSheet()
-    fun dismissAddSourceSheet() = sourceManagement.dismissAddSourceSheet()
     fun openNetworkSourceDialog(protocol: NetworkProtocol) = sourceManagement.openNetworkSourceDialog(protocol)
     fun updateNetworkDraft(draft: NetworkSourceConfig) = sourceManagement.updateNetworkDraft(draft)
     fun closeNetworkSourceDialog() = sourceManagement.closeNetworkSourceDialog()
@@ -483,8 +479,6 @@ class SharedAppController(
         sourceManagement.updateJsSourceScript(sourceId, newScript, onResult)
     fun openAddSmb() = sourceManagement.openAddSmb()
     fun openAddWebDav() = sourceManagement.openAddWebDav()
-    fun requestAddLocalFolder() = sourceManagement.requestAddLocalFolder()
-    fun consumeLibraryTreePick() = sourceManagement.consumeLibraryTreePick()
     fun addLibraryRootPath(key: String, refreshForce: Boolean = false) =
         sourceManagement.addLibraryRootPath(key, refreshForce)
     fun addLibraryRootFromPicker() = sourceManagement.addLibraryRootFromPicker()
@@ -498,7 +492,6 @@ class SharedAppController(
         sourceManagement.setSourceEpisodeSortOrder(sourceId, order)
     fun setSourceProgressDisplayMode(sourceId: String, mode: ProgressDisplayMode) =
         sourceManagement.setSourceProgressDisplayMode(sourceId, mode)
-    fun refreshCurrentListingProgress() = sourceManagement.refreshCurrentListingProgress()
 
     // --- Browse, search & series facade ---
     fun selectTab(tab: BrowseTab) = browseSearch.selectTab(tab, force = false)
@@ -581,7 +574,6 @@ class SharedAppController(
     fun restoreWithMasterKey(key: String, onResult: (SyncResult) -> Unit) = syncBackupUpdate.restoreWithMasterKey(key, onResult)
     fun updateSyncKey(key: String) = syncBackupUpdate.updateSyncKey(key)
     fun generateNewSyncKey() = syncBackupUpdate.generateNewSyncKey()
-    fun updateSyncServerUrl(url: String) = syncBackupUpdate.updateSyncServerUrl(url)
     fun toggleAutoSync(enabled: Boolean) = syncBackupUpdate.toggleAutoSync(enabled)
     fun setProxyType(type: ProxyType) = syncBackupUpdate.setProxyType(type)
     fun setCustomProxy(config: CustomProxyConfig) = syncBackupUpdate.setCustomProxy(config)

@@ -1,6 +1,5 @@
 package com.comics8.core.source.js
 
-import com.comics8.core.source.ComicSource
 import com.comics8.core.source.FetchSpec
 import com.comics8.core.source.HostApi
 import com.comics8.core.source.HttpResult
@@ -13,9 +12,14 @@ import org.mozilla.javascript.Context
 import org.mozilla.javascript.Scriptable
 import org.mozilla.javascript.ScriptableObject
 import org.mozilla.javascript.json.JsonParser
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
-import java.util.concurrent.Executors
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.Semaphore
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 
 data class PageInfoResult(
@@ -113,9 +117,6 @@ class HostHtmlEl(internal val element: Element) {
     fun imgUrlOf(css: String, baseUrl: String? = null): String = element.selectFirst(css)?.let { HostHtmlEl(it).imgUrl(baseUrl) }.orEmpty()
 }
 
-fun toFetchSpec(src: ComicSource, spec: HostFetchSpec): FetchSpec =
-    toFetchSpec(src.defaultPolicy, spec)
-
 internal fun toFetchSpec(policy: RequestPolicy, spec: HostFetchSpec): FetchSpec =
     FetchSpec(
         url = spec.url,
@@ -157,13 +158,22 @@ internal class HostApiV1Impl(
 
     override fun fetchAll(specs: List<HostFetchSpec>, concurrency: Int): List<HostFetchResult> {
         if (specs.isEmpty()) return emptyList()
-        val conc = concurrency.coerceAtLeast(1).coerceAtMost(specs.size)
+        val conc = concurrency.coerceIn(1, MAX_FETCH_CONCURRENCY).coerceAtMost(specs.size)
         if (conc == 1 || specs.size == 1) {
             return specs.map { fetchOnce(it) }
         }
-        val pool = Executors.newFixedThreadPool(conc)
+        val permits = Semaphore(conc)
+        val futures = specs.map { spec ->
+            SHARED_FETCH_EXECUTOR.submit<HostFetchResult> {
+                permits.acquire()
+                try {
+                    fetchOnce(spec)
+                } finally {
+                    permits.release()
+                }
+            }
+        }
         return try {
-            val futures = specs.map { spec -> pool.submit<HostFetchResult> { fetchOnce(spec) } }
             futures.map { it.get() }
         } catch (e: ExecutionException) {
             throw e.cause ?: e
@@ -176,7 +186,7 @@ internal class HostApiV1Impl(
                 throw CancellationException("source call cancelled", e)
             }
         } finally {
-            pool.shutdownNow()
+            futures.forEach { it.cancel(true) }
         }
     }
 
@@ -226,7 +236,7 @@ internal class HostApiV1Impl(
     override fun absUrl(url: String, baseUrl: String?): String = resolveAbsUrl(url, baseUrl)
 
     override fun digits(text: String?): String =
-        text?.replace(Regex("""\D"""), "").orEmpty()
+        text?.replace(NON_DIGIT_RE, "").orEmpty()
 
     override fun match(text: String?, regex: String, groupIndex: Int): String? {
         if (text == null) return null
@@ -236,7 +246,7 @@ internal class HostApiV1Impl(
     }
 
     override fun slug(text: String?): String =
-        text?.trim()?.lowercase()?.replace(Regex("""\s+"""), "_")?.replace(Regex("""^_+|_\+$"""), "").orEmpty()
+        text?.trim()?.lowercase()?.replace(WHITESPACE_RE, "_")?.replace(EDGE_UNDERSCORE_RE, "").orEmpty()
 
     override fun extractImages(htmlOrText: String, baseUrl: String?): List<String> {
         val base = baseUrl.orEmpty()
@@ -259,14 +269,13 @@ internal class HostApiV1Impl(
         var current = 1
         val curEl = d.selectFirst("strong.pg_current, .pagination .active, .page-item.active, .current-page")
         if (curEl != null) {
-            val parsed = curEl.text().replace(Regex("""\D"""), "").toIntOrNull()
+            val parsed = curEl.text().replace(NON_DIGIT_RE, "").toIntOrNull()
             if (parsed != null && parsed > 0) current = parsed
         }
         var last = current
-        val pageRegex = Regex("""(?:[?&]|&amp;)page=(\d+)""")
         fun extractPage(href: String?): Int? {
             if (href.isNullOrBlank()) return null
-            return pageRegex.find(href)?.groupValues?.get(1)?.toIntOrNull()
+            return PAGE_PARAM_RE.find(href)?.groupValues?.get(1)?.toIntOrNull()
         }
         val endEl = d.selectFirst("a.pg_end, a.page-end, a[title*='끝']")
         if (endEl != null) {
@@ -275,7 +284,7 @@ internal class HostApiV1Impl(
         }
         val pageEls = d.select("a.pg_page, .pagination a, .page-link")
         for (el in pageEls) {
-            val fromPage = extractPage(el.attr("href")) ?: el.text().replace(Regex("""\D"""), "").toIntOrNull()
+            val fromPage = extractPage(el.attr("href")) ?: el.text().replace(NON_DIGIT_RE, "").toIntOrNull()
             if (fromPage != null && fromPage > last) last = fromPage
         }
         return PageInfoResult(currentPage = current, lastPage = last)
@@ -578,7 +587,26 @@ internal class HostApiV1Impl(
     companion object {
         const val MAX_CACHE_ENTRIES = 512
         const val FETCH_CONCURRENCY = 6
+        const val MAX_FETCH_CONCURRENCY = 12
+        private const val MAX_SHARED_FETCH_THREADS = 16
         val BACKOFF_MS = listOf(250L, 1_000L, 4_000L)
+        private val fetchWorkerCounter = AtomicInteger(0)
+        private val SHARED_FETCH_EXECUTOR: ExecutorService = ThreadPoolExecutor(
+            MAX_SHARED_FETCH_THREADS,
+            MAX_SHARED_FETCH_THREADS,
+            60L,
+            TimeUnit.SECONDS,
+            LinkedBlockingQueue(),
+            ThreadFactory { runnable ->
+                Thread(runnable, "js-fetch-${fetchWorkerCounter.incrementAndGet()}").apply {
+                    isDaemon = true
+                }
+            },
+        ).apply { allowCoreThreadTimeOut(true) }
+        private val NON_DIGIT_RE = Regex("""\D""")
+        private val WHITESPACE_RE = Regex("""\s+""")
+        private val EDGE_UNDERSCORE_RE = Regex("""^_+|_+$""")
+        private val PAGE_PARAM_RE = Regex("""(?:[?&]|&amp;)page=(\d+)""")
         private val JS_IMG_ARRAY_RE = Regex("""(?:var|let|const)\s+(?:img_list|img_list_2|data_list|arr_img|images|toon_images)\s*=\s*\[([\s\S]*?)\]""", RegexOption.IGNORE_CASE)
         private val JS_ARRAY_STRING_RE = Regex("""["']([^"'\r\n]+)["']""")
         private val BG_URL_RE = Regex("""url\(\s*(['"]?)(.+?)\1\s*\)""", RegexOption.IGNORE_CASE)

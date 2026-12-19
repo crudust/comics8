@@ -19,6 +19,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.Semaphore as JvmSemaphore
 import kotlin.math.roundToInt
 
 internal object MacNativeAvifBridge {
@@ -37,6 +38,7 @@ internal object MacNativeAvifBridge {
 
 internal object MacNativeAvifDecoder {
     private val decodeSemaphore = Semaphore(3)
+    private val thumbDecodeSemaphore = JvmSemaphore(2, true)
 
     val isAvailable: Boolean by lazy { loadLibrary() }
 
@@ -114,41 +116,50 @@ internal object MacNativeAvifDecoder {
         }
     }
 
-    fun decodeImage(bytes: ByteArray, maxLongEdgePx: Int? = null): Image? {
+    suspend fun decodeImage(bytes: ByteArray, maxLongEdgePx: Int? = null): Image? {
         if (!isAvailable || bytes.isEmpty()) return null
-        val (bitmap, _) = decodeProbed(bytes) { srcW, srcH ->
-            if (maxLongEdgePx != null && maxLongEdgePx > 0) {
-                val longEdge = maxOf(srcW, srcH)
-                if (longEdge <= maxLongEdgePx) {
-                    srcW to srcH
+        currentCoroutineContext().ensureActive()
+        return decodeSemaphore.withPermit {
+            currentCoroutineContext().ensureActive()
+            val (bitmap, _) = decodeProbed(bytes) { srcW, srcH ->
+                if (maxLongEdgePx != null && maxLongEdgePx > 0) {
+                    val longEdge = maxOf(srcW, srcH)
+                    if (longEdge <= maxLongEdgePx) {
+                        srcW to srcH
+                    } else {
+                        val scale = maxLongEdgePx.toDouble() / longEdge
+                        (srcW * scale).roundToInt().coerceAtLeast(1) to (srcH * scale).roundToInt().coerceAtLeast(1)
+                    }
                 } else {
-                    val scale = maxLongEdgePx.toDouble() / longEdge
-                    (srcW * scale).roundToInt().coerceAtLeast(1) to (srcH * scale).roundToInt().coerceAtLeast(1)
+                    srcW to srcH
                 }
-            } else {
-                srcW to srcH
-            }
-        } ?: return null
-        return bitmap.use { Image.makeFromBitmap(it) }
+            } ?: return@withPermit null
+            bitmap.use { Image.makeFromBitmap(it) }
+        }
     }
 
     fun decodeImageForThumb(bytes: ByteArray, shortEdgePx: Int): Image? {
         if (!isAvailable || bytes.isEmpty()) return null
-        val (bitmap, _) = decodeProbed(bytes) { srcW, srcH ->
-            val plan = ThumbSizing.compute(srcW, srcH, shortEdgePx)
-            val desiredScale = minOf(1.0, plan.targetWidth.toDouble() / plan.cropWidth)
-            val longEdge = maxOf(srcW, srcH)
-            val maxAllowedScale = if (longEdge > MAX_THUMB_AVIF_DECODE_EDGE_PX) {
-                MAX_THUMB_AVIF_DECODE_EDGE_PX.toDouble() / longEdge
-            } else {
-                1.0
+        thumbDecodeSemaphore.acquireUninterruptibly()
+        val (bitmap, _) = try {
+            decodeProbed(bytes) { srcW, srcH ->
+                val plan = ThumbSizing.compute(srcW, srcH, shortEdgePx)
+                val desiredScale = minOf(1.0, plan.targetWidth.toDouble() / plan.cropWidth)
+                val longEdge = maxOf(srcW, srcH)
+                val maxAllowedScale = if (longEdge > MAX_THUMB_AVIF_DECODE_EDGE_PX) {
+                    MAX_THUMB_AVIF_DECODE_EDGE_PX.toDouble() / longEdge
+                } else {
+                    1.0
+                }
+                val scale = minOf(desiredScale, maxAllowedScale)
+                if (scale >= 1.0) {
+                    srcW to srcH
+                } else {
+                    (srcW * scale).roundToInt().coerceAtLeast(1) to (srcH * scale).roundToInt().coerceAtLeast(1)
+                }
             }
-            val scale = minOf(desiredScale, maxAllowedScale)
-            if (scale >= 1.0) {
-                srcW to srcH
-            } else {
-                (srcW * scale).roundToInt().coerceAtLeast(1) to (srcH * scale).roundToInt().coerceAtLeast(1)
-            }
+        } finally {
+            thumbDecodeSemaphore.release()
         } ?: return null
         return bitmap.use { Image.makeFromBitmap(it) }
     }

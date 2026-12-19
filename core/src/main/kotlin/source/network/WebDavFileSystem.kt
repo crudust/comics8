@@ -118,8 +118,8 @@ class WebDavFileSystem(
     }
 
     override fun test() {
-        list("")
-        val firstFile = list("").firstOrNull { !it.directory } ?: return
+        val entries = list("")
+        val firstFile = entries.firstOrNull { !it.directory } ?: return
         openFile(firstFile.path).channel.use { channel ->
             if (channel.size() > 0L) channel.read(ByteBuffer.allocate(1))
         }
@@ -165,18 +165,10 @@ class WebDavFileSystem(
     }
 
     private fun parseListing(bytes: ByteArray, parent: String, requestPath: String): List<NetworkNode> {
-        if (String(bytes, StandardCharsets.UTF_8).contains("<!DOCTYPE", ignoreCase = true)) {
+        if (containsAsciiIgnoreCase(bytes, DOCTYPE_BYTES)) {
             throw IOException("DOCTYPE이 포함된 WebDAV 응답은 허용되지 않습니다")
         }
-        val factory = DocumentBuilderFactory.newInstance().apply {
-            isNamespaceAware = true
-            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
-            runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
-            runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
-            runCatching { setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "") }
-            runCatching { setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "") }
-        }
-        val doc = factory.newDocumentBuilder().parse(bytes.inputStream())
+        val doc = DOCUMENT_BUILDER_FACTORY.get().newDocumentBuilder().parse(bytes.inputStream())
         val responses = doc.getElementsByTagNameNS("DAV:", "response")
         val expected = requestPath.trimEnd('/')
         return buildList {
@@ -189,7 +181,7 @@ class WebDavFileSystem(
                 val decoded = uri?.path?.trimEnd('/')?.substringAfterLast('/')?.takeIf(String::isNotBlank)
                     ?: runCatching {
                         val rawSegment = (uri?.rawPath ?: href).trimEnd('/').substringAfterLast('/')
-                        URLDecoder.decode(rawSegment, StandardCharsets.UTF_8)
+                        URLDecoder.decode(rawSegment.replace("+", "%2B"), StandardCharsets.UTF_8)
                     }.getOrNull()
                     ?: (uri?.rawPath ?: href).trimEnd('/').substringAfterLast('/')
                 if (decoded.isBlank()) continue
@@ -252,6 +244,33 @@ class WebDavFileSystem(
 
         private const val PROPFIND_BODY = """<?xml version="1.0" encoding="utf-8" ?>
 <d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/><d:getetag/></d:prop></d:propfind>"""
+
+        private val DOCTYPE_BYTES = "<!doctype".toByteArray(StandardCharsets.US_ASCII)
+
+        private val DOCUMENT_BUILDER_FACTORY: ThreadLocal<DocumentBuilderFactory> = ThreadLocal.withInitial {
+            DocumentBuilderFactory.newInstance().apply {
+                isNamespaceAware = true
+                runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+                runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+                runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+                runCatching { setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "") }
+                runCatching { setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "") }
+            }
+        }
+
+        private fun containsAsciiIgnoreCase(haystack: ByteArray, lowerNeedle: ByteArray): Boolean {
+            if (lowerNeedle.isEmpty() || haystack.size < lowerNeedle.size) return false
+            val limit = haystack.size - lowerNeedle.size
+            outer@ for (i in 0..limit) {
+                for (j in lowerNeedle.indices) {
+                    var b = haystack[i + j].toInt() and 0xFF
+                    if (b in 'A'.code..'Z'.code) b += 32
+                    if (b != (lowerNeedle[j].toInt() and 0xFF)) continue@outer
+                }
+                return true
+            }
+            return false
+        }
     }
 }
 

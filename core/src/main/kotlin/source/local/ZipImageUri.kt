@@ -14,7 +14,7 @@ object ZipImageUri {
      * Zip path and entry are UTF-8 percent-encoded. Separator `!/` matches Java `jar:` URLs.
      */
     fun encode(zip: File, entry: String): String {
-        val path = canonicalPath(zip).replace('\\', '/')
+        val path = LocalWorkId.canonical(zip).replace('\\', '/')
         val safeEntry = ZipArchive.normalizeZipEntry(entry)
         return "$SCHEME://${encodePath(path)}!/${encodePath(safeEntry)}"
     }
@@ -63,13 +63,6 @@ object ZipImageUri {
             URLDecoder.decode(path.replace("+", "%2B"), StandardCharsets.UTF_8)
         } catch (_: Exception) {
             null
-        }
-
-    private fun canonicalPath(file: File): String =
-        try {
-            file.canonicalPath
-        } catch (_: Exception) {
-            file.absolutePath
         }
 
     private fun isUnreserved(c: Int): Boolean =

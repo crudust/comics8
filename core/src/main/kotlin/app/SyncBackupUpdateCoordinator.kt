@@ -139,23 +139,26 @@ internal class SyncBackupUpdateCoordinator(
 
     suspend fun applySyncRefresh() {
         controller.browseSearch.clearCatalogCaches()
-        if (state.value.activeSourceId != null) {
-            controller.browseSearch.loadPage(state.value.page, replace = true)
+        val current = state.value
+        val sourceId = current.activeSourceId
+        if (sourceId != null && current.screen == AppScreen.Browse && !current.isSearch) {
+            controller.browseSearch.loadPage(current.page, replace = true)
         }
-        val sourceId = state.value.activeSourceId ?: return
+        if (sourceId == null) return
         val updatedHistory = repository.getHistoryRecords(sourceId)
-        val counts = controller.countIfNeeded(updatedHistory.map { item -> item.workId() }, sourceId)
+        val workIds = updatedHistory.map { it.workId() }
+        val counts = controller.countIfNeeded(workIds, sourceId)
+        val totals = repository.getCatalogTotals(workIds)
         val seriesItem = state.value.series
         val seriesFav = seriesItem?.let { repository.isFavorite(it.workId()) } ?: state.value.seriesFavorited
         state.update {
             it.copy(
                 historyItems = updatedHistory,
+                historyLoading = false,
                 readCounts = it.readCounts + counts,
+                catalogTotals = it.catalogTotals + totals,
                 seriesFavorited = seriesFav,
             )
-        }
-        if (state.value.screen == AppScreen.History) {
-            controller.historyDownloads.loadHistory()
         }
     }
 
@@ -170,10 +173,6 @@ internal class SyncBackupUpdateCoordinator(
 
     fun generateNewSyncKey() {
         repository.syncManager?.generateNewKey()
-    }
-
-    fun updateSyncServerUrl(url: String) {
-        repository.syncManager?.updateServerUrl(url)
     }
 
     fun toggleAutoSync(enabled: Boolean) {
@@ -255,14 +254,7 @@ internal class SyncBackupUpdateCoordinator(
                 }
                 val result = repository.importBackupJson(json)
                 if (result.success) {
-                    if (state.value.activeSourceId != null) {
-                        controller.browseSearch.loadPage(page = state.value.page, replace = true)
-                    }
-                    val sourceId = state.value.activeSourceId
-                    if (sourceId != null) {
-                        val updatedHistory = repository.getHistoryRecords(sourceId)
-                        state.update { it.copy(historyItems = updatedHistory) }
-                    }
+                    applySyncRefresh()
                     onResult(true, "복원 완료: 즐겨찾기 ${result.favoriteCount}개, 기록 ${result.historyCount}개")
                 } else {
                     onResult(false, result.message)

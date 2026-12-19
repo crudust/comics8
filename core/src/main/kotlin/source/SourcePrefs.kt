@@ -7,7 +7,6 @@ import org.json.JSONArray
 object SourcePrefs {
     const val ACTIVE_SOURCE_KEY = "pref_active_source_id"
     const val INSTALLED_KEY = "sources.installed"
-    const val INSTALL_MIGRATED_KEY = "sources.install_migrated"
     const val LIBRARY_ROOTS_KEY = "local.library_roots"
     fun episodeSortOrderKey(sourceId: String): String = "$sourceId.episode_sort_order"
 
@@ -114,7 +113,6 @@ interface SourceSettings {
     fun setLibraryRoots(paths: List<String>) {}
     fun isNotificationEnabled(sourceId: String): Boolean = true
     fun setNotificationEnabled(sourceId: String, enabled: Boolean) {}
-    fun implementationOverride(sourceId: String): String? = null
     fun episodeSortOrder(sourceId: String): EpisodeSortOrder = EpisodeSortOrder.DEFAULT
     fun setEpisodeSortOrder(sourceId: String, order: EpisodeSortOrder) {}
 }
@@ -149,7 +147,6 @@ class StoredSourceSettings(
         val result = SourcePrefs.migrateInstalled(raw(SourcePrefs.INSTALLED_KEY), storedActiveRaw())
         if (result.wrote) {
             setInstalledIds(result.installed)
-            store.putString(SourcePrefs.INSTALL_MIGRATED_KEY, "1")
         }
         if (result.activeId == null) store.remove(SourcePrefs.ACTIVE_SOURCE_KEY)
         else if (storedActiveRaw() != result.activeId) setActiveSourceId(result.activeId)
