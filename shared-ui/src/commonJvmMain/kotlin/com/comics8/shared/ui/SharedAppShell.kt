@@ -13,7 +13,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import com.comics8.core.app.AppScreen
 import com.comics8.core.app.AppUiState
@@ -203,12 +205,36 @@ fun SharedAppShell(
 
         val currentSeries = state.series
         if (state.showDownloadOptions && currentSeries != null) {
+            val strings = LocalStrings.current
+            val bridge = LocalPlatformUiBridge.current
+            val uiScope = rememberCoroutineScope()
+            val seriesWorkId = currentSeries.workId()
+            val queuedWrIds = remember(state.downloadQueue.entries, seriesWorkId) {
+                state.downloadQueue.entries
+                    .filter {
+                        it.workId == seriesWorkId &&
+                            it.status != com.comics8.core.download.DownloadItemStatus.FAILED
+                    }
+                    .map { it.task.episode.wrId }
+                    .toSet()
+            }
             DownloadOptionsDialog(
                 series = currentSeries,
                 episodes = state.downloadCatalog,
+                downloadedWrIds = state.downloadedWrIds,
+                queuedWrIds = queuedWrIds,
                 catalogLoading = state.downloadCatalogLoading,
                 onDismiss = controller::closeDownloadOptions,
-                onConfirm = controller::startDownloadEpisodes,
+                onConfirm = { episodes ->
+                    controller.startDownloadEpisodes(episodes) { res ->
+                        val message = if (res.enqueuedCount > 0) {
+                            strings.toastDownloadEnqueued(res.enqueuedCount)
+                        } else {
+                            strings.toastDownloadAlreadyHandled
+                        }
+                        uiScope.launch { bridge.showToast(message) }
+                    }
+                },
             )
         }
         if (state.showPageJump) {

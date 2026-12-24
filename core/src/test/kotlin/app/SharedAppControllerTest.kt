@@ -762,6 +762,81 @@ class SharedAppControllerTest {
     }
 
     @Test
+    fun switchingActiveSourceTriggersListingRefreshEvenWhenCached() = runBlocking {
+        var dynamicCalls = 0
+        val dynamicSource = object : ComicSource {
+            override val id = "dynamic"
+            override val displayName = "Dynamic"
+            override val origin = "https://dynamic.example"
+            override val catalogs = listOf(SourceCatalog("LATEST", "Latest", paginated = true))
+            override val defaultPolicy = RequestPolicy("test")
+
+            override suspend fun loadListing(catalogId: String, page: Int, http: SourceHttp): ListingPage {
+                val call = ++dynamicCalls
+                return ListingPage(
+                    items = listOf(
+                        ToonItem(
+                            id = "d-$call",
+                            title = "Dynamic $call",
+                            thumbUrl = "https://dynamic.example/$call.jpg",
+                            href = "https://dynamic.example/d-$call",
+                            sourceId = id,
+                        ),
+                    ),
+                    currentPage = 1,
+                    lastPage = 1,
+                )
+            }
+
+            override suspend fun search(query: SearchQuery, http: SourceHttp) = emptyList<ToonItem>()
+            override suspend fun loadEpisodes(item: ToonItem, page: Int, http: SourceHttp) =
+                EpisodePage(emptyList(), 1, 1)
+
+            override suspend fun resolveImages(episode: EpisodeItem, item: ToonItem, http: SourceHttp) =
+                emptyList<String>()
+        }
+        registry.add(dynamicSource)
+        sourceSettings.setInstalledIds(setOf(WorkId.LOCAL_SOURCE, "stub", "dynamic"))
+
+        withTimeout(5_000) { controller.state.first { it.activeSourceId == "stub" && it.items.isNotEmpty() } }
+
+        controller.setActiveSource("dynamic")
+        val firstDynamic = withTimeout(5_000) {
+            controller.state.first { it.activeSourceId == "dynamic" && !it.loading && !it.refreshing && it.items.firstOrNull()?.id == "d-1" }
+        }
+        assertThat(firstDynamic.items.single().title).isEqualTo("Dynamic 1")
+        val epochAfterFirstSwitch = firstDynamic.refreshEpoch
+
+        controller.setActiveSource("stub")
+        withTimeout(5_000) {
+            controller.state.first { it.activeSourceId == "stub" && !it.loading && !it.refreshing && it.items.firstOrNull()?.id == "s1" }
+        }
+
+        // Switching back to a previously visited (cached) source must still trigger a refresh.
+        controller.setActiveSource("dynamic")
+        val secondDynamic = withTimeout(5_000) {
+            controller.state.first {
+                it.activeSourceId == "dynamic" &&
+                    !it.refreshing &&
+                    it.items.firstOrNull()?.id == "d-2"
+            }
+        }
+        assertThat(secondDynamic.items.single().title).isEqualTo("Dynamic 2")
+        assertThat(secondDynamic.refreshEpoch).isGreaterThan(epochAfterFirstSwitch)
+
+        // Re-selecting the already active source also triggers a refresh.
+        controller.setActiveSource("dynamic")
+        val thirdDynamic = withTimeout(5_000) {
+            controller.state.first {
+                it.activeSourceId == "dynamic" &&
+                    !it.refreshing &&
+                    it.items.firstOrNull()?.id == "d-3"
+            }
+        }
+        assertThat(thirdDynamic.items.single().title).isEqualTo("Dynamic 3")
+    }
+
+    @Test
     fun comicsAppGraphRegistersLocalSourceAndWiresSharedManagers() {
         val graphRegistry = SourceRegistry()
         val client = ToonClient(sources = { graphRegistry })

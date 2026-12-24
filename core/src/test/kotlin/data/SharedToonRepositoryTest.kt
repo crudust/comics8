@@ -15,6 +15,7 @@ import com.comics8.core.source.SourceHttp
 import com.comics8.core.source.SourceRegistry
 import com.comics8.core.source.WorkId
 import com.comics8.core.storage.ComicLocalStore
+import com.comics8.core.storage.DownloadQueueRecord
 import com.comics8.core.storage.DownloadedEpisodeRecord
 import com.comics8.core.storage.FavoriteRecord
 import com.comics8.core.storage.KeyValuePrefs
@@ -502,6 +503,7 @@ internal class InMemoryComicLocalStore : ComicLocalStore {
     val episodes = linkedMapOf<String, ReadEpisodeRecord>()
     val history = linkedMapOf<String, ReadHistoryRecord>()
     val downloads = linkedMapOf<String, DownloadedEpisodeRecord>()
+    val downloadQueue = linkedMapOf<String, DownloadQueueRecord>()
     val catalog = linkedMapOf<String, ToonCatalogRecord>()
     val tombstones = linkedMapOf<String, TombstoneRecord>()
 
@@ -615,6 +617,28 @@ internal class InMemoryComicLocalStore : ComicLocalStore {
     }
     override suspend fun deleteDownloadedEpisodesByToon(workId: WorkId) {
         downloads.entries.removeIf { it.value.workId() == workId }
+    }
+
+    override suspend fun getAllDownloadQueueItems() =
+        downloadQueue.values.sortedWith(compareBy<DownloadQueueRecord> { it.sortOrder }.thenBy { it.createdAt })
+    override suspend fun upsertDownloadQueueItems(items: List<DownloadQueueRecord>) {
+        items.forEach { downloadQueue[epKey(it.workId(), it.wrId)] = it }
+    }
+    override suspend fun updateDownloadQueueItemStatus(workId: WorkId, wrId: String, status: String, errorMessage: String?) {
+        val k = epKey(workId, wrId)
+        downloadQueue[k]?.let { downloadQueue[k] = it.copy(status = status, errorMessage = errorMessage) }
+    }
+    override suspend fun deleteDownloadQueueItem(workId: WorkId, wrId: String) {
+        downloadQueue.remove(epKey(workId, wrId))
+    }
+    override suspend fun deleteDownloadQueueItemsByToon(workId: WorkId) {
+        downloadQueue.entries.removeIf { it.value.workId() == workId }
+    }
+    override suspend fun deleteDownloadQueueItemsByStatus(status: String) {
+        downloadQueue.entries.removeIf { it.value.status == status }
+    }
+    override suspend fun clearDownloadQueue() {
+        downloadQueue.clear()
     }
 
     override suspend fun getCatalogEntry(workId: WorkId) = catalog[workId.storageKey()]

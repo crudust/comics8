@@ -39,6 +39,8 @@ private enum class DownloadMode {
 fun DownloadOptionsDialog(
     series: ToonItem,
     episodes: List<EpisodeItem>,
+    downloadedWrIds: Set<String> = emptySet(),
+    queuedWrIds: Set<String> = emptySet(),
     catalogLoading: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (List<EpisodeItem>) -> Unit,
@@ -47,9 +49,33 @@ fun DownloadOptionsDialog(
     var selectedMode by remember { mutableStateOf(DownloadMode.UNREAD) }
     var afterOrderInput by remember { mutableStateOf("1") }
 
-    val unreadEpisodes = remember(episodes) { episodes.filter { !it.isRead } }
-    val countLabel = if (catalogLoading) strings.loadingSimple else strings.downloadTotalEpisodes(episodes.size)
-    val unreadLabel = if (catalogLoading) strings.loadingSimple else strings.downloadUnreadCount(unreadEpisodes.size)
+    val excludedWrIds = remember(downloadedWrIds, queuedWrIds) { downloadedWrIds + queuedWrIds }
+    val allEligible = remember(episodes, excludedWrIds) { episodes.filter { it.wrId !in excludedWrIds } }
+    val unreadEligible = remember(allEligible) { allEligible.filter { !it.isRead } }
+    val afterOrderEligible = remember(episodes, excludedWrIds, afterOrderInput) {
+        val startNum = afterOrderInput.toIntOrNull() ?: 1
+        // In descending list (index 0 is newest, index size-1 is oldest):
+        // 1st episode has order 1 (at index size-1).
+        episodes.filterIndexed { index, ep ->
+            val order = episodes.size - index
+            order >= startNum && ep.wrId !in excludedWrIds
+        }
+    }
+    val targetList = when (selectedMode) {
+        DownloadMode.ALL -> allEligible
+        DownloadMode.UNREAD -> unreadEligible
+        DownloadMode.AFTER_ORDER -> afterOrderEligible
+    }
+    val countLabel = if (catalogLoading) {
+        strings.loadingSimple
+    } else {
+        "${strings.downloadTotalEpisodes(episodes.size)} · ${strings.downloadEligibleCount(allEligible.size)}"
+    }
+    val unreadLabel = if (catalogLoading) {
+        strings.loadingSimple
+    } else {
+        "${strings.downloadUnreadCount(episodes.count { !it.isRead })} · ${strings.downloadEligibleCount(unreadEligible.size)}"
+    }
 
     AppDialog(
         onDismissRequest = onDismiss,
@@ -58,23 +84,8 @@ fun DownloadOptionsDialog(
         subtitle = series.title,
         confirmButton = {
             AppPrimaryButton(
-                enabled = !catalogLoading && episodes.isNotEmpty(),
-                onClick = {
-                    val targetList = when (selectedMode) {
-                        DownloadMode.ALL -> episodes
-                        DownloadMode.UNREAD -> unreadEpisodes
-                        DownloadMode.AFTER_ORDER -> {
-                            val startNum = afterOrderInput.toIntOrNull() ?: 1
-                            // In descending list (index 0 is newest, index size-1 is oldest):
-                            // 1st episode has order 1 (at index size-1).
-                            episodes.filterIndexed { index, _ ->
-                                val order = episodes.size - index
-                                order >= startNum
-                            }
-                        }
-                    }
-                    onConfirm(targetList)
-                },
+                enabled = !catalogLoading && targetList.isNotEmpty(),
+                onClick = { onConfirm(targetList) },
             ) {
                 Text(strings.actionStartDownload, fontWeight = FontWeight.Bold)
             }
@@ -125,7 +136,11 @@ fun DownloadOptionsDialog(
 
             AppRadioOptionRow(
                 title = strings.downloadOptionAfterOrder,
-                subtitle = strings.downloadOptionAfterOrderDesc,
+                subtitle = if (catalogLoading) {
+                    strings.downloadOptionAfterOrderDesc
+                } else {
+                    "${strings.downloadOptionAfterOrderDesc} · ${strings.downloadEligibleCount(afterOrderEligible.size)}"
+                },
                 selected = selectedMode == DownloadMode.AFTER_ORDER,
                 highlightWhenSelected = true,
                 onClick = { selectedMode = DownloadMode.AFTER_ORDER },

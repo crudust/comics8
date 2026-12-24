@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.comics8.core.app.AppScreen
 import com.comics8.core.app.AppUiState
 import com.comics8.core.app.SharedAppController
@@ -155,11 +157,51 @@ fun TopBar(
 
             if (state.screen == AppScreen.Browse) {
                 if (state.writesDownloads) {
+                    val pendingCount = state.downloadQueue.pendingCount
+                    val failedCount = state.downloadQueue.failedCount
                     IconButton(onClick = controller::openDownloads) {
-                        Icon(
-                            imageVector = Icons.Default.Download,
-                            contentDescription = strings.navDownloads,
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Download,
+                                contentDescription = strings.navDownloads,
+                                tint = when {
+                                    pendingCount > 0 -> MaterialTheme.colorScheme.primary
+                                    failedCount > 0 -> MaterialTheme.colorScheme.error
+                                    else -> MaterialTheme.colorScheme.onBackground
+                                },
+                            )
+                            if (pendingCount > 0 || failedCount > 0) {
+                                val badgeBg = if (pendingCount > 0) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                }
+                                val badgeFg = if (pendingCount > 0) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onError
+                                }
+                                val count = if (pendingCount > 0) pendingCount else failedCount
+                                val label = if (count > 99) "99+" else count.toString()
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .background(badgeBg, RoundedCornerShape(8.dp))
+                                        .widthIn(min = 14.dp)
+                                        .padding(horizontal = 3.dp),
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = badgeFg,
+                                        fontSize = 9.sp,
+                                        lineHeight = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
                 IconButton(onClick = controller::openHistory) {

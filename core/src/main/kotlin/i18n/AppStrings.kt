@@ -165,6 +165,32 @@ interface AppStrings {
     val emptyDownloads: String
     fun badgeDownloadedEpisodeCount(count: Int): String
     val actionViewEpisodes: String
+    val sectionDownloadQueue: String
+    val sectionDownloadedWorks: String
+    val labelDownloadQueued: String
+    val labelDownloadPaused: String
+    val labelDownloadFailed: String
+    fun downloadQueueSummary(pending: Int, failed: Int): String
+    fun downloadWorkStatusDownloading(remaining: Int): String
+    fun downloadWorkStatusQueued(count: Int): String
+    fun downloadWorkStatusPaused(count: Int): String
+    fun downloadWorkStatusFailed(count: Int): String
+    fun downloadImagesShort(current: Int, total: Int): String
+    val downloadPreparingShort: String
+    val actionPause: String
+    val actionResumeDownload: String
+    val actionRetryAll: String
+    val actionCancelAll: String
+    val actionClearFailed: String
+    val actionViewQueue: String
+    val actionCancelDownload: String
+    val actionDeleteEpisodeDownload: String
+    fun downloadEligibleCount(count: Int): String
+    val titleDeleteEpisodeDownload: String
+    fun confirmDeleteEpisodeDownload(episodeTitle: String): String
+    fun toastDownloadEnqueued(count: Int): String
+    val toastDownloadAlreadyHandled: String
+    val toastEpisodeDownloadDeleted: String
     val emptyHistory: String
     val actionClearAllHistory: String
     val timeJustNow: String

@@ -412,6 +412,55 @@ suspend fun DownloadedEpisodeDao.deleteByToon(workId: WorkId) =
     deleteByToon(workId.sourceId, workId.toonId)
 
 @Entity(
+    tableName = "download_queue",
+    primaryKeys = ["sourceId", "toonId", "wrId"],
+    indices = [
+        Index("sortOrder"),
+        Index("status"),
+    ],
+)
+data class DownloadQueueItem(
+    val sourceId: String = WorkId.DEFAULT_SOURCE,
+    val toonId: String,
+    val wrId: String,
+    val toonTitle: String,
+    val toonThumbUrl: String,
+    val toonHref: String,
+    val episodeTitle: String,
+    val episodeHref: String,
+    val status: String,
+    val errorMessage: String? = null,
+    val sortOrder: Long,
+    val createdAt: Long,
+) {
+    fun workId(): WorkId = WorkId(sourceId, toonId)
+}
+
+@Dao
+interface DownloadQueueDao {
+    @Query("SELECT * FROM download_queue ORDER BY sortOrder ASC, createdAt ASC")
+    suspend fun all(): List<DownloadQueueItem>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<DownloadQueueItem>)
+
+    @Query("UPDATE download_queue SET status = :status, errorMessage = :errorMessage WHERE sourceId = :sourceId AND toonId = :toonId AND wrId = :wrId")
+    suspend fun updateStatus(sourceId: String, toonId: String, wrId: String, status: String, errorMessage: String?)
+
+    @Query("DELETE FROM download_queue WHERE sourceId = :sourceId AND toonId = :toonId AND wrId = :wrId")
+    suspend fun delete(sourceId: String, toonId: String, wrId: String)
+
+    @Query("DELETE FROM download_queue WHERE sourceId = :sourceId AND toonId = :toonId")
+    suspend fun deleteByToon(sourceId: String, toonId: String)
+
+    @Query("DELETE FROM download_queue WHERE status = :status")
+    suspend fun deleteByStatus(status: String)
+
+    @Query("DELETE FROM download_queue")
+    suspend fun clearAll()
+}
+
+@Entity(
     tableName = "toon_catalog",
     primaryKeys = ["sourceId", "toonId"],
     indices = [Index("toonId")],
@@ -521,9 +570,10 @@ expect object AppDatabaseConstructor : RoomDatabaseConstructor<AppDatabase> {
         ReadHistory::class,
         Tombstone::class,
         DownloadedEpisode::class,
+        DownloadQueueItem::class,
         ToonCatalogEntry::class,
     ],
-    version = 16,
+    version = 17,
     exportSchema = false,
 )
 @ConstructedBy(AppDatabaseConstructor::class)
@@ -535,6 +585,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun readHistoryDao(): ReadHistoryDao
     abstract fun tombstoneDao(): TombstoneDao
     abstract fun downloadedEpisodeDao(): DownloadedEpisodeDao
+    abstract fun downloadQueueDao(): DownloadQueueDao
     abstract fun toonCatalogDao(): ToonCatalogDao
 
     companion object {
@@ -629,6 +680,32 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_16_17: Migration = object : Migration(16, 17) {
+            override fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS download_queue (
+                        sourceId TEXT NOT NULL,
+                        toonId TEXT NOT NULL,
+                        wrId TEXT NOT NULL,
+                        toonTitle TEXT NOT NULL,
+                        toonThumbUrl TEXT NOT NULL,
+                        toonHref TEXT NOT NULL,
+                        episodeTitle TEXT NOT NULL,
+                        episodeHref TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        errorMessage TEXT,
+                        sortOrder INTEGER NOT NULL,
+                        createdAt INTEGER NOT NULL,
+                        PRIMARY KEY (sourceId, toonId, wrId)
+                    )
+                    """.trimIndent(),
+                )
+                connection.execSQL("CREATE INDEX IF NOT EXISTS index_download_queue_sortOrder ON download_queue(sortOrder)")
+                connection.execSQL("CREATE INDEX IF NOT EXISTS index_download_queue_status ON download_queue(status)")
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_9_10,
             MIGRATION_10_11,
@@ -637,6 +714,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_13_14,
             MIGRATION_14_15,
             MIGRATION_15_16,
+            MIGRATION_16_17,
         )
     }
 }

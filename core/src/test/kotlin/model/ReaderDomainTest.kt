@@ -46,11 +46,37 @@ class ReaderDomainTest {
 
     @Test
     fun resolveEffectiveViewModeAutoDetectsWebtoonStrips() {
-        // 800x4000 -> ratio 0.2 -> height/width = 5.0 >= 2.0
-        val webtoonRatios = mapOf(0 to 0.2f)
-        assertThat(ReaderDomain.resolveEffectiveViewMode(ViewMode.AUTO, 1200, 800, webtoonRatios))
+        // Multi-page webtoon (800x4000 -> ratio 0.2 -> height/width = 5.0 >= 2.0)
+        val webtoonRatios = mapOf(0 to 0.2f, 1 to 0.2f)
+        assertThat(ReaderDomain.resolveEffectiveViewMode(ViewMode.AUTO, 1200, 800, webtoonRatios, totalImages = 20))
             .isEqualTo(ViewMode.SCROLL)
-        assertThat(ReaderDomain.resolveEffectiveViewMode(ViewMode.AUTO, 400, 900, webtoonRatios))
+        assertThat(ReaderDomain.resolveEffectiveViewMode(ViewMode.AUTO, 400, 900, webtoonRatios, totalImages = 20))
+            .isEqualTo(ViewMode.SCROLL)
+
+        // Short 1-2 page single-strip webtoon resolves from a single observed strip
+        val shortWebtoon = mapOf(0 to 0.2f)
+        assertThat(ReaderDomain.resolveEffectiveViewMode(ViewMode.AUTO, 1200, 800, shortWebtoon, totalImages = 1))
+            .isEqualTo(ViewMode.SCROLL)
+        assertThat(ReaderDomain.resolveEffectiveViewMode(ViewMode.AUTO, 400, 900, shortWebtoon, totalImages = 2))
+            .isEqualTo(ViewMode.SCROLL)
+    }
+
+    @Test
+    fun resolveEffectiveViewModeAutoDetectsWebtoonAfterLeadingCoversAndOnMidEpisodeResume() {
+        // Leading cover + notice/single page at indices 0..1, followed by vertically stitched strips
+        val leadingCoversThenStrips = mapOf(0 to 0.71f, 1 to 0.71f, 2 to 0.36f, 3 to 0.36f)
+        assertThat(ReaderDomain.detectContentFormat(leadingCoversThenStrips, totalImages = 50))
+            .isEqualTo(ReaderDomain.ReaderContentFormat.WEBTOON)
+        assertThat(ReaderDomain.resolveEffectiveViewMode(ViewMode.AUTO, 1200, 800, leadingCoversThenStrips, totalImages = 50))
+            .isEqualTo(ViewMode.SCROLL)
+        assertThat(ReaderDomain.resolveEffectiveViewMode(ViewMode.AUTO, 400, 900, leadingCoversThenStrips, totalImages = 50))
+            .isEqualTo(ViewMode.SCROLL)
+
+        // Resuming mid-episode (e.g. pages 5-6 / 50) without ever loading indices 0..1
+        val resumedMidEpisode = mapOf(4 to 0.36f, 5 to 0.35f)
+        assertThat(ReaderDomain.detectContentFormat(resumedMidEpisode, totalImages = 50))
+            .isEqualTo(ReaderDomain.ReaderContentFormat.WEBTOON)
+        assertThat(ReaderDomain.resolveEffectiveViewMode(ViewMode.AUTO, 1200, 800, resumedMidEpisode, totalImages = 50))
             .isEqualTo(ViewMode.SCROLL)
     }
 
@@ -131,10 +157,18 @@ class ReaderDomainTest {
     }
 
     @Test
-    fun resolveEffectiveViewModeIgnoresLateWebtoonPages() {
-        val ratios = mapOf(0 to 0.71f, 1 to 0.71f, 2 to 0.2f)
-        assertThat(ReaderDomain.resolveEffectiveViewMode(ViewMode.AUTO, 400, 900, ratios))
+    fun resolveEffectiveViewModeIgnoresIsolatedWebtoonOutliers() {
+        val lateOutlier = mapOf(0 to 0.71f, 1 to 0.71f, 2 to 0.2f)
+        assertThat(ReaderDomain.resolveEffectiveViewMode(ViewMode.AUTO, 400, 900, lateOutlier, totalImages = 20))
             .isEqualTo(ViewMode.PAGE)
+
+        // Single tall notice/credit banner at page 0 among standard comic pages stays comic layout
+        val leadingNoticeOnly = mapOf(0 to 0.3f)
+        assertThat(ReaderDomain.resolveEffectiveViewMode(ViewMode.AUTO, 1200, 800, leadingNoticeOnly, totalImages = 20))
+            .isEqualTo(ViewMode.DUAL)
+        val leadingNoticeWithNormalPages = mapOf(0 to 0.3f, 1 to 0.71f, 2 to 0.71f)
+        assertThat(ReaderDomain.resolveEffectiveViewMode(ViewMode.AUTO, 1200, 800, leadingNoticeWithNormalPages, totalImages = 20))
+            .isEqualTo(ViewMode.DUAL)
     }
 
     @Test
@@ -289,11 +323,15 @@ class ReaderDomainTest {
     }
 
     @Test
-    fun isAutoScrollCandidateOnlyAllowsFirstTwoPages() {
-        assertThat(ReaderDomain.isAutoScrollCandidate(0)).isTrue()
-        assertThat(ReaderDomain.isAutoScrollCandidate(1)).isTrue()
-        assertThat(ReaderDomain.isAutoScrollCandidate(2)).isFalse()
-        assertThat(ReaderDomain.isAutoScrollCandidate(-1)).isFalse()
+    fun isWebtoonStripRatioValidatesThresholdAndInvalidInputs() {
+        assertThat(ReaderDomain.isWebtoonStripRatio(null)).isFalse()
+        assertThat(ReaderDomain.isWebtoonStripRatio(0f)).isFalse()
+        assertThat(ReaderDomain.isWebtoonStripRatio(-0.5f)).isFalse()
+        assertThat(ReaderDomain.isWebtoonStripRatio(0.71f)).isFalse()
+        assertThat(ReaderDomain.isWebtoonStripRatio(0.51f)).isFalse()
+        assertThat(ReaderDomain.isWebtoonStripRatio(0.5f)).isTrue()
+        assertThat(ReaderDomain.isWebtoonStripRatio(0.36f)).isTrue()
+        assertThat(ReaderDomain.isWebtoonStripRatio(0.2f)).isTrue()
     }
 
     @Test

@@ -58,6 +58,11 @@ class DesktopDownloadManagerTest {
             val images = manager.getLocalEpisodeImages(workId, "999")
             assertThat(images).isNotNull()
             assertThat(images!!.single()).endsWith("/0001.jpg")
+
+            // Uncommitted partial files without a DB row must not be exposed as offline images.
+            val orphanDir = DownloadLayout.episodeDir(downloads, workId, "1000").apply { mkdirs() }
+            File(orphanDir, "0001.jpg").writeText("partial")
+            assertThat(manager.getLocalEpisodeImages(workId, "1000")).isNull()
         } finally {
             db.close()
         }

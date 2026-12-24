@@ -224,11 +224,11 @@ class DesktopLegacyDbUpgraderTest {
             assertThat(backupFile.isFile).isTrue()
             val backupModifiedAt = backupFile.lastModified()
 
-            // Verify room_master_table and PRAGMA user_version = 16.
+            // Verify room_master_table and PRAGMA user_version = 17 (v16 legacy upgrade + MIGRATION_16_17).
             BundledSQLiteDriver().open(dbFile.absolutePath).use { conn ->
                 conn.prepare("PRAGMA user_version").use { stmt ->
                     assertThat(stmt.step()).isTrue()
-                    assertThat(stmt.getLong(0)).isEqualTo(16L)
+                    assertThat(stmt.getLong(0)).isEqualTo(17L)
                 }
                 conn.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='room_master_table'").use { stmt ->
                     assertThat(stmt.step()).isTrue()

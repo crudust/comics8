@@ -1,6 +1,6 @@
 package com.comics8.core.app
 
-import com.comics8.core.download.DownloadProgressState
+import com.comics8.core.download.DownloadQueueState
 import com.comics8.core.i18n.AppLanguage
 import com.comics8.core.model.AppUpdateState
 import com.comics8.core.model.BrowseTab
@@ -91,7 +91,7 @@ data class AppUiState(
     val downloadCatalog: List<EpisodeItem> = emptyList(),
     val downloadCatalogLoading: Boolean = false,
     val downloadedWrIds: Set<String> = emptySet(),
-    val downloadProgress: DownloadProgressState = DownloadProgressState(),
+    val downloadQueue: DownloadQueueState = DownloadQueueState(),
     val sourceRegistry: SourceRegistry = SourceRegistry(),
     val libraryRoots: List<String> = emptyList(),
     val sourceError: String? = null,

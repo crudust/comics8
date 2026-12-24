@@ -61,7 +61,7 @@ internal class SourceManagementCoordinator(
         }
         if (source == null || nextTab == null) return
         if (loadListing) {
-            controller.browseSearch.selectTab(nextTab, force = true)
+            controller.browseSearch.selectTab(nextTab, force = true, refresh = true)
         }
     }
 

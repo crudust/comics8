@@ -78,9 +78,10 @@ internal class BrowseSearchCoordinator(
         is BrowseTab.Remote -> tab.sourceId
     }
 
-    fun selectTab(tab: BrowseTab, force: Boolean = false) {
+    fun selectTab(tab: BrowseTab, force: Boolean = false, refresh: Boolean = false) {
         if (
             !force &&
+            !refresh &&
             tab == state.value.tab &&
             state.value.screen == AppScreen.Browse &&
             !state.value.isSearch
@@ -115,7 +116,9 @@ internal class BrowseSearchCoordinator(
                 scrollToTopTrigger = it.scrollToTopTrigger + 1,
             )
         }
-        if (cached == null) {
+        if (refresh) {
+            refresh()
+        } else if (cached == null) {
             loadPage(cachedPage, replace = true)
         } else {
             scope.launch {

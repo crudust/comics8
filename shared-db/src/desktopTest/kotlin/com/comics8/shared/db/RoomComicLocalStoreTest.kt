@@ -4,6 +4,7 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
 import com.comics8.core.model.EpisodeListingTotal
 import com.comics8.core.source.WorkId
+import com.comics8.core.storage.DownloadQueueRecord
 import com.comics8.core.storage.DownloadedEpisodeRecord
 import com.comics8.core.storage.FavoriteRecord
 import com.comics8.core.storage.ReadEpisodeRecord
@@ -60,6 +61,20 @@ class RoomComicLocalStoreTest {
                 DownloadedEpisodeRecord("eleven", "w1", "ep1", "Title", "thumb", "href", "1화", "e1", 5, 1024L, 70L, "/tmp/ep1"),
             )
             assertThat(store.getDownloadedEpisode(workId, "ep1")?.imageCount).isEqualTo(5)
+
+            store.upsertDownloadQueueItems(
+                listOf(
+                    DownloadQueueRecord("eleven", "w1", "ep2", "Title", "thumb", "href", "2화", "e2", "QUEUED", null, 1L, 100L),
+                    DownloadQueueRecord("eleven", "w1", "ep3", "Title", "thumb", "href", "3화", "e3", "FAILED", "timeout", 2L, 101L),
+                ),
+            )
+            assertThat(store.getAllDownloadQueueItems().map { it.wrId }).containsExactly("ep2", "ep3").inOrder()
+            store.updateDownloadQueueItemStatus(workId, "ep3", "QUEUED", null)
+            assertThat(store.getAllDownloadQueueItems().last().status).isEqualTo("QUEUED")
+            store.deleteDownloadQueueItem(workId, "ep2")
+            assertThat(store.getAllDownloadQueueItems().map { it.wrId }).containsExactly("ep3")
+            store.clearDownloadQueue()
+            assertThat(store.getAllDownloadQueueItems()).isEmpty()
 
             store.recordTombstone("FAVORITE", "eleven:del", 80L)
             assertThat(store.getTombstonesSince(0L)).hasSize(1)
@@ -185,7 +200,7 @@ class RoomComicLocalStoreTest {
                 BundledSQLiteDriver().open(dbFile.absolutePath).use { conn ->
                     conn.prepare("PRAGMA user_version").use { stmt ->
                         assertThat(stmt.step()).isTrue()
-                        assertThat(stmt.getLong(0)).isEqualTo(16L)
+                        assertThat(stmt.getLong(0)).isEqualTo(17L)
                     }
                     val indices = mutableSetOf<String>()
                     conn.prepare("SELECT name FROM sqlite_master WHERE type='index'").use { stmt ->
@@ -195,7 +210,60 @@ class RoomComicLocalStoreTest {
                         "index_reader_settings_toonId",
                         "index_read_history_sourceId_lastReadAt",
                         "index_downloaded_episodes_sourceId_downloadedAt",
+                        "index_download_queue_sortOrder",
+                        "index_download_queue_status",
                     )
+                }
+            } finally {
+                dir.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun migration16To17CreatesDownloadQueueTableAndIndices() {
+        runBlocking {
+            val dir = createTempDirectory("room-mig-16-17").toFile()
+            val dbFile = File(dir, "comics8.db")
+            try {
+                BundledSQLiteDriver().open(dbFile.absolutePath).use { conn ->
+                    conn.execSQL("PRAGMA user_version = 16")
+                    conn.execSQL("CREATE TABLE seen_toons (sourceId TEXT NOT NULL, toonId TEXT NOT NULL, title TEXT NOT NULL, updatedAt TEXT, firstSeenAt INTEGER NOT NULL, lastSeenAt INTEGER NOT NULL, notifiedKey TEXT NOT NULL, PRIMARY KEY(sourceId, toonId))")
+                    conn.execSQL("CREATE INDEX index_seen_toons_toonId ON seen_toons(toonId)")
+                    conn.execSQL("CREATE TABLE favorites (sourceId TEXT NOT NULL, toonId TEXT NOT NULL, title TEXT NOT NULL, thumbUrl TEXT NOT NULL, href TEXT NOT NULL, genre TEXT NOT NULL, updatedAt TEXT, savedAt INTEGER NOT NULL, PRIMARY KEY(sourceId, toonId))")
+                    conn.execSQL("CREATE INDEX index_favorites_savedAt ON favorites(savedAt)")
+                    conn.execSQL("CREATE INDEX index_favorites_toonId ON favorites(toonId)")
+                    conn.execSQL("CREATE TABLE reader_settings (sourceId TEXT NOT NULL, toonId TEXT NOT NULL, viewMode TEXT NOT NULL, readDirection TEXT NOT NULL, splitMode TEXT NOT NULL, updatedAt INTEGER NOT NULL, PRIMARY KEY(sourceId, toonId))")
+                    conn.execSQL("CREATE INDEX index_reader_settings_updatedAt ON reader_settings(updatedAt)")
+                    conn.execSQL("CREATE INDEX index_reader_settings_toonId ON reader_settings(toonId)")
+                    conn.execSQL("CREATE TABLE read_episodes (sourceId TEXT NOT NULL, toonId TEXT NOT NULL, wrId TEXT NOT NULL, readAt INTEGER NOT NULL, lastPage INTEGER NOT NULL, PRIMARY KEY(sourceId, toonId, wrId))")
+                    conn.execSQL("CREATE INDEX index_read_episodes_toonId ON read_episodes(toonId)")
+                    conn.execSQL("CREATE INDEX index_read_episodes_readAt ON read_episodes(readAt)")
+                    conn.execSQL("CREATE TABLE read_history (sourceId TEXT NOT NULL, toonId TEXT NOT NULL, toonTitle TEXT NOT NULL, toonThumbUrl TEXT NOT NULL, toonHref TEXT NOT NULL, lastWrId TEXT NOT NULL, lastEpisodeTitle TEXT NOT NULL, lastEpisodeHref TEXT NOT NULL, lastReadOrder INTEGER NOT NULL, totalEpisodes INTEGER NOT NULL, lastReadAt INTEGER NOT NULL, nextWrId TEXT, nextEpisodeTitle TEXT, nextEpisodeHref TEXT, hasNew INTEGER NOT NULL, PRIMARY KEY(sourceId, toonId))")
+                    conn.execSQL("CREATE INDEX index_read_history_lastReadAt ON read_history(lastReadAt)")
+                    conn.execSQL("CREATE INDEX index_read_history_toonId ON read_history(toonId)")
+                    conn.execSQL("CREATE INDEX index_read_history_sourceId_lastReadAt ON read_history(sourceId, lastReadAt)")
+                    conn.execSQL("CREATE TABLE tombstones (entityType TEXT NOT NULL, entityId TEXT NOT NULL, deletedAt INTEGER NOT NULL, PRIMARY KEY(entityType, entityId))")
+                    conn.execSQL("CREATE INDEX index_tombstones_deletedAt ON tombstones(deletedAt)")
+                    conn.execSQL("CREATE TABLE downloaded_episodes (sourceId TEXT NOT NULL, toonId TEXT NOT NULL, wrId TEXT NOT NULL, toonTitle TEXT NOT NULL, toonThumbUrl TEXT NOT NULL, toonHref TEXT NOT NULL, episodeTitle TEXT NOT NULL, episodeHref TEXT NOT NULL, imageCount INTEGER NOT NULL, totalBytes INTEGER NOT NULL, downloadedAt INTEGER NOT NULL, localDirPath TEXT NOT NULL, PRIMARY KEY(sourceId, toonId, wrId))")
+                    conn.execSQL("CREATE INDEX index_downloaded_episodes_toonId ON downloaded_episodes(toonId)")
+                    conn.execSQL("CREATE INDEX index_downloaded_episodes_downloadedAt ON downloaded_episodes(downloadedAt)")
+                    conn.execSQL("CREATE INDEX index_downloaded_episodes_sourceId_downloadedAt ON downloaded_episodes(sourceId, downloadedAt)")
+                    conn.execSQL("CREATE TABLE toon_catalog (sourceId TEXT NOT NULL, toonId TEXT NOT NULL, totalEpisodes INTEGER NOT NULL, updatedAt INTEGER NOT NULL, lastPage INTEGER NOT NULL, pageSize INTEGER NOT NULL, delta INTEGER NOT NULL, PRIMARY KEY(sourceId, toonId))")
+                    conn.execSQL("CREATE INDEX index_toon_catalog_toonId ON toon_catalog(toonId)")
+                }
+
+                val migrated = openDesktopDatabase(dbFile)
+                try {
+                    val store = RoomComicLocalStore(migrated)
+                    store.upsertDownloadQueueItems(
+                        listOf(
+                            DownloadQueueRecord("eleven", "w1", "ep1", "Title", "", "", "1화", "", "QUEUED", null, 1L, 50L),
+                        ),
+                    )
+                    assertThat(store.getAllDownloadQueueItems()).hasSize(1)
+                } finally {
+                    migrated.close()
                 }
             } finally {
                 dir.deleteRecursively()

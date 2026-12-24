@@ -1,5 +1,7 @@
 package com.comics8.core.app
 
+import com.comics8.core.download.DownloadEnqueueResult
+import com.comics8.core.download.DownloadEpisodeKey
 import com.comics8.core.model.EpisodeItem
 import com.comics8.core.model.ReaderDomain
 import com.comics8.core.model.ReaderProgress
@@ -291,17 +293,23 @@ internal class HistoryDownloadsCoordinator(
         }
     }
 
-    fun startDownloadEpisodes(episodesToDownload: List<EpisodeItem>) {
+    fun startDownloadEpisodes(
+        episodesToDownload: List<EpisodeItem>,
+        onResult: ((DownloadEnqueueResult) -> Unit)? = null,
+    ) {
         if (!state.value.writesDownloads) return
         val series = state.value.series ?: return
         closeDownloadOptions()
-        repository.downloadManager?.enqueueEpisodes(series, episodesToDownload)
+        repository.downloadManager?.enqueueEpisodes(series, episodesToDownload, onResult)
     }
 
-    fun startDownloadEpisode(episode: EpisodeItem) {
+    fun startDownloadEpisode(
+        episode: EpisodeItem,
+        onResult: ((DownloadEnqueueResult) -> Unit)? = null,
+    ) {
         if (!state.value.writesDownloads) return
         val series = state.value.series ?: return
-        repository.downloadManager?.enqueueEpisodes(series, listOf(episode))
+        repository.downloadManager?.enqueueEpisodes(series, listOf(episode), onResult)
     }
 
     fun refreshDownloadedWrIds() {
@@ -322,8 +330,40 @@ internal class HistoryDownloadsCoordinator(
         }
     }
 
+    fun pauseDownloads() {
+        repository.downloadManager?.pause()
+    }
+
+    fun resumeDownloads() {
+        repository.downloadManager?.resume()
+    }
+
+    fun cancelDownloadEpisode(key: DownloadEpisodeKey) {
+        repository.downloadManager?.cancelEpisode(key)
+    }
+
+    fun cancelDownloadWork(workId: WorkId) {
+        repository.downloadManager?.cancelWork(workId)
+    }
+
     fun cancelDownloads() {
         repository.downloadManager?.cancelAll()
+    }
+
+    fun retryDownloadEpisode(key: DownloadEpisodeKey) {
+        repository.downloadManager?.retryEpisode(key)
+    }
+
+    fun retryDownloadWork(workId: WorkId) {
+        repository.downloadManager?.retryWork(workId)
+    }
+
+    fun retryAllFailedDownloads() {
+        repository.downloadManager?.retryAllFailed()
+    }
+
+    fun clearFailedDownloads() {
+        repository.downloadManager?.clearFailed()
     }
 
     fun openDownloads() {
@@ -365,9 +405,24 @@ internal class HistoryDownloadsCoordinator(
         }
     }
 
+    fun deleteEpisodeDownload(workId: WorkId, wrId: String) {
+        scope.launch {
+            repository.downloadManager?.deleteEpisodeDownload(workId, wrId)
+            if (state.value.series?.workId() == workId) {
+                refreshDownloadedWrIds()
+            }
+            if (state.value.screen == AppScreen.Downloads) {
+                loadDownloads()
+            }
+        }
+    }
+
     fun deleteToonDownloads(workId: WorkId) {
         scope.launch {
             repository.downloadManager?.deleteToonDownloads(workId)
+            if (state.value.series?.workId() == workId) {
+                refreshDownloadedWrIds()
+            }
             loadDownloads()
         }
     }

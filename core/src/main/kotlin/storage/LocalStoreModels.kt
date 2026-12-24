@@ -101,6 +101,23 @@ data class DownloadedEpisodeRecord(
     fun workId(): WorkId = WorkId(sourceId, toonId)
 }
 
+data class DownloadQueueRecord(
+    val sourceId: String = WorkId.DEFAULT_SOURCE,
+    val toonId: String,
+    val wrId: String,
+    val toonTitle: String,
+    val toonThumbUrl: String,
+    val toonHref: String,
+    val episodeTitle: String,
+    val episodeHref: String,
+    val status: String,
+    val errorMessage: String? = null,
+    val sortOrder: Long,
+    val createdAt: Long,
+) {
+    fun workId(): WorkId = WorkId(sourceId, toonId)
+}
+
 data class ToonCatalogRecord(
     val sourceId: String = WorkId.DEFAULT_SOURCE,
     val toonId: String,

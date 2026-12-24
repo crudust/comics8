@@ -25,6 +25,7 @@ class ComicsExtendedIconsTest {
             Icons.Filled.Download,
             Icons.Filled.DownloadDone,
             Icons.Filled.DragHandle,
+            Icons.Filled.ErrorOutline,
             Icons.Filled.ExpandLess,
             Icons.Filled.ExpandMore,
             Icons.Filled.FileDownload,
@@ -34,8 +35,10 @@ class ComicsExtendedIconsTest {
             Icons.Filled.History,
             Icons.Filled.Key,
             Icons.Filled.Language,
+            Icons.Filled.Pause,
             Icons.Filled.Public,
             Icons.Filled.Save,
+            Icons.Filled.Schedule,
             Icons.Filled.Storage,
             Icons.Filled.SwapVert,
             Icons.Filled.SystemUpdate,
@@ -45,7 +48,7 @@ class ComicsExtendedIconsTest {
             Icons.Outlined.StarBorder,
         )
 
-        assertThat(autoMirroredIcons.size + regularIcons.size).isEqualTo(33)
+        assertThat(autoMirroredIcons.size + regularIcons.size).isEqualTo(36)
         autoMirroredIcons.forEach { icon ->
             assertThat(icon.autoMirror).isTrue()
             assertThat(icon.root.size).isGreaterThan(0)

@@ -190,7 +190,7 @@ object ReaderDomain {
         imageAspectRatios: Map<Int, Float>,
         totalImages: Int = 0,
     ): ReaderContentFormat = when {
-        hasWebtoonStrip(imageAspectRatios) -> ReaderContentFormat.WEBTOON
+        hasWebtoonStrip(imageAspectRatios, totalImages) -> ReaderContentFormat.WEBTOON
         isWideSpreadSeries(imageAspectRatios, totalImages) -> ReaderContentFormat.WIDE_SPREAD_SERIES
         else -> ReaderContentFormat.STANDARD_COMIC
     }
@@ -220,22 +220,31 @@ object ReaderDomain {
         }
     }
 
-    /** Webtoon detection only inspects the same leading pages the auto-switch watches. */
+    fun isWebtoonStripRatio(
+        aspectRatio: Float?,
+        threshold: Float = AUTO_SCROLL_HEIGHT_RATIO_THRESHOLD,
+    ): Boolean = aspectRatio != null && aspectRatio > 0f && (1f / aspectRatio) >= threshold
+
+    /**
+     * Detects vertical-scroll (webtoon or vertically stitched) episodes across all observed pages,
+     * mirroring [isWideSpreadSeries] so leading covers/notices or mid-episode resumes still resolve.
+     */
     fun hasWebtoonStrip(
         imageAspectRatios: Map<Int, Float>,
+        totalImages: Int = 0,
         threshold: Float = AUTO_SCROLL_HEIGHT_RATIO_THRESHOLD,
-    ): Boolean = imageAspectRatios.entries.any { (index, ratio) ->
-        isAutoScrollCandidate(index) && ratio > 0f && (1f / ratio) >= threshold
+    ): Boolean {
+        if (imageAspectRatios.isEmpty()) return false
+        val stripCount = imageAspectRatios.values.count { isWebtoonStripRatio(it, threshold) }
+        if (stripCount == 0) return false
+        if (totalImages in 1..2) return true
+        return stripCount >= 2 && stripCount * 2 >= imageAspectRatios.size
     }
 
     fun imageAspectRatio(width: Int, height: Int): Float? =
         if (width <= 0 || height <= 0) null else width.toFloat() / height.toFloat()
 
     const val AUTO_SCROLL_HEIGHT_RATIO_THRESHOLD = 2.0f
-    const val AUTO_SCROLL_MAX_CHECK_PAGES = 2
-
-    fun isAutoScrollCandidate(pageIndex: Int): Boolean =
-        pageIndex in 0 until AUTO_SCROLL_MAX_CHECK_PAGES
 
     fun isWebtoonStrip(
         width: Int,

@@ -79,6 +79,15 @@ interface ComicLocalStore {
     suspend fun deleteDownloadedEpisode(workId: WorkId, wrId: String)
     suspend fun deleteDownloadedEpisodesByToon(workId: WorkId)
 
+    // --- Download Queue ---
+    suspend fun getAllDownloadQueueItems(): List<DownloadQueueRecord>
+    suspend fun upsertDownloadQueueItems(items: List<DownloadQueueRecord>)
+    suspend fun updateDownloadQueueItemStatus(workId: WorkId, wrId: String, status: String, errorMessage: String?)
+    suspend fun deleteDownloadQueueItem(workId: WorkId, wrId: String)
+    suspend fun deleteDownloadQueueItemsByToon(workId: WorkId)
+    suspend fun deleteDownloadQueueItemsByStatus(status: String)
+    suspend fun clearDownloadQueue()
+
     // --- Toon Catalog ---
     suspend fun getCatalogEntry(workId: WorkId): ToonCatalogRecord?
     suspend fun getCatalogTotalsByWorkIds(workIds: List<WorkId>): Map<String, EpisodeListingTotal>

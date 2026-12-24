@@ -1,6 +1,8 @@
 package com.comics8.core.app
 
 import com.comics8.core.data.SharedToonRepository
+import com.comics8.core.download.DownloadEnqueueResult
+import com.comics8.core.download.DownloadEpisodeKey
 import com.comics8.core.i18n.AppLanguage
 import com.comics8.core.i18n.AppStrings
 import com.comics8.core.model.ArtistRef
@@ -166,12 +168,10 @@ class SharedAppController(
         }
         repository.downloadManager?.let { dm ->
             scope.launch {
-                dm.progress.collect { p ->
-                    val prev = _state.value.downloadProgress
-                    _state.update { it.copy(downloadProgress = p) }
-                    val prevWrId = prev.currentTask?.episode?.wrId
-                    val nextWrId = p.currentTask?.episode?.wrId
-                    if ((prev.isRunning && !p.isRunning) || (prevWrId != null && prevWrId != nextWrId)) {
+                dm.state.collect { next ->
+                    val prev = _state.value.downloadQueue
+                    _state.update { it.copy(downloadQueue = next) }
+                    if (next.completedRevision != prev.completedRevision) {
                         historyDownloads.refreshDownloadedWrIds()
                         if (_state.value.screen == AppScreen.Downloads) {
                             historyDownloads.loadDownloads()
@@ -533,12 +533,27 @@ class SharedAppController(
     fun continueHistoryEpisode(item: ReadHistoryRecord) = historyDownloads.continueHistoryEpisode(item)
     fun openDownloadOptions() = historyDownloads.openDownloadOptions()
     fun closeDownloadOptions() = historyDownloads.closeDownloadOptions()
-    fun startDownloadEpisodes(episodesToDownload: List<EpisodeItem>) = historyDownloads.startDownloadEpisodes(episodesToDownload)
-    fun startDownloadEpisode(episode: EpisodeItem) = historyDownloads.startDownloadEpisode(episode)
+    fun startDownloadEpisodes(
+        episodesToDownload: List<EpisodeItem>,
+        onResult: ((DownloadEnqueueResult) -> Unit)? = null,
+    ) = historyDownloads.startDownloadEpisodes(episodesToDownload, onResult)
+    fun startDownloadEpisode(
+        episode: EpisodeItem,
+        onResult: ((DownloadEnqueueResult) -> Unit)? = null,
+    ) = historyDownloads.startDownloadEpisode(episode, onResult)
+    fun pauseDownloads() = historyDownloads.pauseDownloads()
+    fun resumeDownloads() = historyDownloads.resumeDownloads()
+    fun cancelDownloadEpisode(key: DownloadEpisodeKey) = historyDownloads.cancelDownloadEpisode(key)
+    fun cancelDownloadWork(workId: WorkId) = historyDownloads.cancelDownloadWork(workId)
     fun cancelDownloads() = historyDownloads.cancelDownloads()
+    fun retryDownloadEpisode(key: DownloadEpisodeKey) = historyDownloads.retryDownloadEpisode(key)
+    fun retryDownloadWork(workId: WorkId) = historyDownloads.retryDownloadWork(workId)
+    fun retryAllFailedDownloads() = historyDownloads.retryAllFailedDownloads()
+    fun clearFailedDownloads() = historyDownloads.clearFailedDownloads()
     fun openDownloads() = historyDownloads.openDownloads()
     fun closeDownloads() = historyDownloads.closeDownloads()
     fun loadDownloads() = historyDownloads.loadDownloads()
+    fun deleteEpisodeDownload(workId: WorkId, wrId: String) = historyDownloads.deleteEpisodeDownload(workId, wrId)
     fun deleteToonDownloads(workId: WorkId) = historyDownloads.deleteToonDownloads(workId)
 
     // --- Reader session facade ---

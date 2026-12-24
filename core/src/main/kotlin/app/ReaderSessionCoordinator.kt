@@ -16,6 +16,7 @@ import com.comics8.core.storage.ReadHistoryRecord
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -501,8 +502,9 @@ internal class ReaderSessionCoordinator(
         if (externalReaderSession != null) return
         val current = state.value
         val series = current.series ?: return
-        readerSettingSaveJob?.cancel()
+        val previous = readerSettingSaveJob
         readerSettingSaveJob = scope.launch {
+            previous?.cancelAndJoin()
             repository.saveReaderSetting(
                 series.workId(),
                 current.viewMode,
@@ -515,13 +517,20 @@ internal class ReaderSessionCoordinator(
     fun setViewMode(mode: ViewMode) {
         controller.singleViewPreference = mode
         if (mode == ViewMode.AUTO) autoSwitchedEpisodeId = null
+        var resolvedAutoScroll = false
         state.update {
+            resolvedAutoScroll = false
             val syncedSplitMode = when (mode) {
                 ViewMode.SPLIT -> SplitMode.SLICE
                 ViewMode.PAGE -> SplitMode.FIT
                 else -> it.splitMode
             }
-            it.copy(viewMode = mode, splitMode = syncedSplitMode)
+            val updated = it.copy(viewMode = mode, splitMode = syncedSplitMode)
+            resolvedAutoScroll = mode == ViewMode.AUTO && updated.effectiveViewMode == ViewMode.SCROLL
+            updated
+        }
+        if (resolvedAutoScroll) {
+            notifyWebtoonAutoScrollIfNeeded()
         }
         persistCurrentReaderSetting()
     }
@@ -604,32 +613,37 @@ internal class ReaderSessionCoordinator(
 
     fun recordImageAspectRatio(index: Int, width: Int, height: Int) {
         val ratio = ReaderDomain.imageAspectRatio(width, height) ?: return
+        var transitionedToAutoScroll = false
         state.update { current ->
+            transitionedToAutoScroll = false
             if (current.imageAspectRatios[index] == ratio) {
                 current
             } else {
-                current.copy(imageAspectRatios = current.imageAspectRatios + (index to ratio))
+                val updated = current.copy(imageAspectRatios = current.imageAspectRatios + (index to ratio))
+                transitionedToAutoScroll = current.viewMode == ViewMode.AUTO &&
+                    current.effectiveViewMode != ViewMode.SCROLL &&
+                    updated.effectiveViewMode == ViewMode.SCROLL
+                updated
             }
         }
-        if (ReaderDomain.isAutoScrollCandidate(index)) {
-            notifyWebtoonAutoScrollIfNeeded(width, height)
+        if (transitionedToAutoScroll) {
+            notifyWebtoonAutoScrollIfNeeded()
         }
     }
 
-    private fun notifyWebtoonAutoScrollIfNeeded(width: Int, height: Int) {
-        val currentEp = state.value.currentEpisode ?: return
+    private fun notifyWebtoonAutoScrollIfNeeded() {
+        val current = state.value
+        val currentEp = current.currentEpisode ?: return
         if (autoSwitchedEpisodeId == currentEp.wrId) return
-        if (state.value.viewMode != ViewMode.AUTO) return
+        if (current.viewMode != ViewMode.AUTO || current.effectiveViewMode != ViewMode.SCROLL) return
 
-        if (ReaderDomain.isWebtoonStrip(width, height)) {
-            autoSwitchedEpisodeId = currentEp.wrId
-            val toast = I18n.strings(state.value.appLanguage).toastAutoSwitchedToScroll
-            state.update { it.copy(readerToastMessage = toast) }
-            readerToastJob?.cancel()
-            readerToastJob = scope.launch {
-                delay(1000)
-                state.update { it.copy(readerToastMessage = null) }
-            }
+        autoSwitchedEpisodeId = currentEp.wrId
+        val toast = I18n.strings(current.appLanguage).toastAutoSwitchedToScroll
+        state.update { it.copy(readerToastMessage = toast) }
+        readerToastJob?.cancel()
+        readerToastJob = scope.launch {
+            delay(1000)
+            state.update { it.copy(readerToastMessage = null) }
         }
     }
 

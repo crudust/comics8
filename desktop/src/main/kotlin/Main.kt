@@ -201,6 +201,7 @@ fun main(args: Array<String>) {
                     localLibraryIndexFile = File(prepared.home, ".comics8/cache/library-index/local.json"),
                     localRoots = { DesktopSourcePrefs.libraryRoots().map { File(it) } },
                 )
+                graph.downloadManager.restoreQueue()
                 val viewModel = DesktopViewModel(
                     repository = graph.repository,
                     jsPackStore = prepared.jsPackStore,

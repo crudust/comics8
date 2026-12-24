@@ -116,8 +116,9 @@ class DesktopAutoScrollTest {
         // A standard comic book page renders single-page while AUTO is undecided.
         assertThat(viewModel.state.value.effectiveViewMode).isEqualTo(ViewMode.PAGE)
 
-        // First image arrives with 800 x 5000 (ratio 6.25 >= 2.0) -> webtoon
+        // Tall webtoon strips (800 x 5000 -> h/w = 6.25 >= 2.0) resolve AUTO to SCROLL
         viewModel.controller.recordImageAspectRatio(0, 800, 5000)
+        viewModel.controller.recordImageAspectRatio(1, 800, 5000)
 
         // AUTO resolves effectively to SCROLL and surfaces a toast without mutating saved viewMode.
         assertThat(viewModel.state.value.viewMode).isEqualTo(ViewMode.AUTO)
@@ -147,6 +148,7 @@ class DesktopAutoScrollTest {
         viewModel.controller.openEpisode(ep1)
 
         viewModel.controller.recordImageAspectRatio(0, 800, 5000)
+        viewModel.controller.recordImageAspectRatio(1, 800, 5000)
 
         assertThat(viewModel.state.value.viewMode).isEqualTo(ViewMode.PAGE)
         assertThat(viewModel.state.value.effectiveViewMode).isEqualTo(ViewMode.PAGE)
@@ -163,6 +165,7 @@ class DesktopAutoScrollTest {
         viewModel.controller.openEpisode(ep1)
 
         viewModel.controller.recordImageAspectRatio(0, 800, 5000)
+        viewModel.controller.recordImageAspectRatio(1, 800, 5000)
 
         assertThat(viewModel.state.value.viewMode).isEqualTo(ViewMode.DUAL)
         assertThat(viewModel.state.value.effectiveViewMode).isEqualTo(ViewMode.DUAL)
@@ -180,20 +183,43 @@ class DesktopAutoScrollTest {
     }
 
     @Test
-    fun autoModeSwitchesWhenSecondPageIsWebtoon() = runBlocking(Dispatchers.Main) {
+    fun autoModeSwitchesAfterLeadingCoversAndNotices() = runBlocking(Dispatchers.Main) {
         val ep1 = EpisodeItem(wrId = "ep1", title = "1화", date = "2026-01-01", thumbUrl = null, href = "href1")
 
-        viewModel.controller.openSeries(series("auto_second"))
-        viewModel.controller.updateViewportSize(400, 900)
+        viewModel.controller.openSeries(series("auto_leading_covers"))
+        viewModel.controller.updateViewportSize(1280, 800)
         viewModel.controller.setViewMode(ViewMode.AUTO)
         viewModel.controller.openEpisode(ep1)
 
-        // First page is a normal cover/notice image (1000 x 1000, ratio 1.0 < 2.0)
-        viewModel.controller.recordImageAspectRatio(0, 1000, 1000)
-        assertThat(viewModel.state.value.viewMode).isEqualTo(ViewMode.AUTO)
+        // First two pages are cover / notice (not vertical strips)
+        viewModel.controller.recordImageAspectRatio(0, 1000, 1400)
+        viewModel.controller.recordImageAspectRatio(1, 1000, 1400)
+        assertThat(viewModel.state.value.effectiveViewMode).isEqualTo(ViewMode.DUAL)
 
-        // Second page (index 1) is a tall webtoon strip (800 x 4000, ratio 5.0 >= 2.0)
-        viewModel.controller.recordImageAspectRatio(1, 800, 4000)
+        // A single tall page (index 2) is not yet a majority -> stays DUAL
+        viewModel.controller.recordImageAspectRatio(2, 800, 2200)
+        assertThat(viewModel.state.value.effectiveViewMode).isEqualTo(ViewMode.DUAL)
+        assertThat(viewModel.state.value.readerToastMessage).isNull()
+
+        // Once vertical strips reach majority (2 of 4), AUTO resolves to SCROLL with toast
+        viewModel.controller.recordImageAspectRatio(3, 800, 2200)
+        assertThat(viewModel.state.value.viewMode).isEqualTo(ViewMode.AUTO)
+        assertThat(viewModel.state.value.effectiveViewMode).isEqualTo(ViewMode.SCROLL)
+        assertThat(viewModel.state.value.readerToastMessage).isNotNull()
+    }
+
+    @Test
+    fun autoModeSwitchesWhenResumingMidEpisodeWithoutLoadingLeadingPages() = runBlocking(Dispatchers.Main) {
+        val ep1 = EpisodeItem(wrId = "ep1", title = "1화", date = "2026-01-01", thumbUrl = null, href = "href1")
+
+        viewModel.controller.openSeries(series("auto_mid_resume"))
+        viewModel.controller.updateViewportSize(1280, 800)
+        viewModel.controller.setViewMode(ViewMode.AUTO)
+        viewModel.controller.openEpisode(ep1)
+
+        // Only mid-episode pages (4, 5) are decoded on resume; indices 0..1 are never loaded
+        viewModel.controller.recordImageAspectRatio(4, 800, 2200)
+        viewModel.controller.recordImageAspectRatio(5, 800, 2200)
 
         assertThat(viewModel.state.value.viewMode).isEqualTo(ViewMode.AUTO)
         assertThat(viewModel.state.value.effectiveViewMode).isEqualTo(ViewMode.SCROLL)
@@ -201,22 +227,41 @@ class DesktopAutoScrollTest {
     }
 
     @Test
-    fun doesNotAutoSwitchWhenOnlyThirdPageIsWebtoon() = runBlocking(Dispatchers.Main) {
+    fun switchingFromDualToAutoMidEpisodeResolvesScrollWithToast() = runBlocking(Dispatchers.Main) {
         val ep1 = EpisodeItem(wrId = "ep1", title = "1화", date = "2026-01-01", thumbUrl = null, href = "href1")
 
-        viewModel.controller.openSeries(series("auto_third"))
-        viewModel.controller.updateViewportSize(400, 900)
+        viewModel.controller.openSeries(series("dual_to_auto_mid"))
+        viewModel.controller.updateViewportSize(1280, 800)
+        viewModel.controller.setViewMode(ViewMode.DUAL)
+        viewModel.controller.openEpisode(ep1)
+
+        viewModel.controller.recordImageAspectRatio(4, 800, 2200)
+        viewModel.controller.recordImageAspectRatio(5, 800, 2200)
+        assertThat(viewModel.state.value.effectiveViewMode).isEqualTo(ViewMode.DUAL)
+
+        viewModel.controller.setViewMode(ViewMode.AUTO)
+        assertThat(viewModel.state.value.viewMode).isEqualTo(ViewMode.AUTO)
+        assertThat(viewModel.state.value.effectiveViewMode).isEqualTo(ViewMode.SCROLL)
+        assertThat(viewModel.state.value.readerToastMessage).isNotNull()
+    }
+
+    @Test
+    fun doesNotAutoSwitchForIsolatedTallBannerInStandardComic() = runBlocking(Dispatchers.Main) {
+        val ep1 = EpisodeItem(wrId = "ep1", title = "1화", date = "2026-01-01", thumbUrl = null, href = "href1")
+
+        viewModel.controller.openSeries(series("auto_single_banner"))
+        viewModel.controller.updateViewportSize(1280, 800)
         viewModel.controller.setViewMode(ViewMode.AUTO)
         viewModel.controller.openEpisode(ep1)
 
-        // First and second pages are normal manga
-        viewModel.controller.recordImageAspectRatio(0, 1000, 1400)
-        viewModel.controller.recordImageAspectRatio(1, 1000, 1400)
-        assertThat(viewModel.state.value.viewMode).isEqualTo(ViewMode.AUTO)
+        // Single tall notice/ad banner at index 0 followed by normal manga pages stays DUAL
+        viewModel.controller.recordImageAspectRatio(0, 800, 2600)
+        assertThat(viewModel.state.value.effectiveViewMode).isEqualTo(ViewMode.DUAL)
+        assertThat(viewModel.state.value.readerToastMessage).isNull()
 
-        // Third page (index 2) is tall, but only the first 2 pages (index 0, 1) are candidates
-        viewModel.controller.recordImageAspectRatio(2, 800, 4000)
-        assertThat(viewModel.state.value.viewMode).isEqualTo(ViewMode.AUTO)
+        viewModel.controller.recordImageAspectRatio(1, 1000, 1400)
+        viewModel.controller.recordImageAspectRatio(2, 1000, 1400)
+        assertThat(viewModel.state.value.effectiveViewMode).isEqualTo(ViewMode.DUAL)
         assertThat(viewModel.state.value.readerToastMessage).isNull()
     }
 

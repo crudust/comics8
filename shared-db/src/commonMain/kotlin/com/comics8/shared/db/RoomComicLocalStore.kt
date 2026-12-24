@@ -5,6 +5,7 @@ import androidx.room.useWriterConnection
 import com.comics8.core.model.EpisodeListingTotal
 import com.comics8.core.source.WorkId
 import com.comics8.core.storage.ComicLocalStore
+import com.comics8.core.storage.DownloadQueueRecord
 import com.comics8.core.storage.DownloadedEpisodeRecord
 import com.comics8.core.storage.FavoriteRecord
 import com.comics8.core.storage.ReadEpisodeRecord
@@ -24,6 +25,7 @@ class RoomComicLocalStore(
     private val readHistoryDao = database.readHistoryDao()
     private val toonCatalogDao = database.toonCatalogDao()
     private val downloadedEpisodeDao = database.downloadedEpisodeDao()
+    private val downloadQueueDao = database.downloadQueueDao()
     private val tombstoneDao = database.tombstoneDao()
 
     override suspend fun <T> inTransaction(block: suspend () -> T): T =
@@ -152,6 +154,23 @@ class RoomComicLocalStore(
     override suspend fun deleteDownloadedEpisodesByToon(workId: WorkId) =
         downloadedEpisodeDao.deleteByToon(workId)
 
+    // --- Download Queue ---
+    override suspend fun getAllDownloadQueueItems(): List<DownloadQueueRecord> =
+        downloadQueueDao.all().map { it.toRecord() }
+    override suspend fun upsertDownloadQueueItems(items: List<DownloadQueueRecord>) {
+        if (items.isNotEmpty()) downloadQueueDao.upsertAll(items.map { it.toRoom() })
+    }
+    override suspend fun updateDownloadQueueItemStatus(workId: WorkId, wrId: String, status: String, errorMessage: String?) =
+        downloadQueueDao.updateStatus(workId.sourceId, workId.toonId, wrId, status, errorMessage)
+    override suspend fun deleteDownloadQueueItem(workId: WorkId, wrId: String) =
+        downloadQueueDao.delete(workId.sourceId, workId.toonId, wrId)
+    override suspend fun deleteDownloadQueueItemsByToon(workId: WorkId) =
+        downloadQueueDao.deleteByToon(workId.sourceId, workId.toonId)
+    override suspend fun deleteDownloadQueueItemsByStatus(status: String) =
+        downloadQueueDao.deleteByStatus(status)
+    override suspend fun clearDownloadQueue() =
+        downloadQueueDao.clearAll()
+
     // --- Toon Catalog ---
     override suspend fun getCatalogEntry(workId: WorkId): ToonCatalogRecord? =
         toonCatalogDao.get(workId)?.toRecord()
@@ -215,6 +234,15 @@ private fun DownloadedEpisode.toRecord() = DownloadedEpisodeRecord(
 private fun DownloadedEpisodeRecord.toRoom() = DownloadedEpisode(
     sourceId, toonId, wrId, toonTitle, toonThumbUrl, toonHref, episodeTitle, episodeHref,
     imageCount, totalBytes, downloadedAt, localDirPath,
+)
+
+private fun DownloadQueueItem.toRecord() = DownloadQueueRecord(
+    sourceId, toonId, wrId, toonTitle, toonThumbUrl, toonHref, episodeTitle, episodeHref,
+    status, errorMessage, sortOrder, createdAt,
+)
+private fun DownloadQueueRecord.toRoom() = DownloadQueueItem(
+    sourceId, toonId, wrId, toonTitle, toonThumbUrl, toonHref, episodeTitle, episodeHref,
+    status, errorMessage, sortOrder, createdAt,
 )
 
 private fun ToonCatalogEntry.toRecord() = ToonCatalogRecord(sourceId, id, totalEpisodes, updatedAt, lastPage, pageSize, delta)
