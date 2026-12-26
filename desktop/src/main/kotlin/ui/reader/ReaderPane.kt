@@ -15,6 +15,7 @@ import com.comics8.core.model.ReadDirection
 import com.comics8.desktop.ui.DesktopUiState
 import com.comics8.desktop.ui.DesktopViewModel
 import com.comics8.desktop.ui.components.desktopDiscreteScrollPaging
+import com.comics8.shared.ui.reader.ReaderNavController
 import com.comics8.shared.ui.reader.ReaderPlatformConfig
 import com.comics8.shared.ui.reader.SharedReaderPane
 
@@ -29,12 +30,8 @@ private val DesktopReaderConfig = ReaderPlatformConfig(
     showBottomBarIcons = true,
     showViewerOptionsSheet = false,
     applyNavigationBarsPadding = false,
+    doubleTapZoomEnabled = false,
 )
-
-private class DesktopNavActionsHolder {
-    var onAdvance: (() -> Unit)? = null
-    var onRetreat: (() -> Unit)? = null
-}
 
 @Composable
 fun ReaderPane(
@@ -44,7 +41,7 @@ fun ReaderPane(
 ) {
     val focusManager = LocalFocusManager.current
     val keyDispatcher = LocalReaderKeyDispatcher.current
-    val navActions = remember { DesktopNavActionsHolder() }
+    val navController = remember { ReaderNavController() }
     val currentIsR2L by rememberUpdatedState(state.readDirection == ReadDirection.RIGHT_TO_LEFT)
     val currentHasReaderContent by rememberUpdatedState(state.readerImages.isNotEmpty())
 
@@ -75,11 +72,11 @@ fun ReaderPane(
                     true
                 }
                 ReaderKeyCommand.ADVANCE -> {
-                    if (currentHasReaderContent) navActions.onAdvance?.invoke()
+                    if (currentHasReaderContent) navController.advance()
                     true
                 }
                 ReaderKeyCommand.RETREAT -> {
-                    if (currentHasReaderContent) navActions.onRetreat?.invoke()
+                    if (currentHasReaderContent) navController.retreat()
                     true
                 }
                 null -> false
@@ -100,19 +97,16 @@ fun ReaderPane(
         state = state,
         controller = viewModel.controller,
         config = DesktopReaderConfig,
-        pagedModifier = { _, pagerIsR2L, isCurrentPageZoomed, onAdvance, onRetreat ->
+        pagedModifier = { context ->
             Modifier.desktopDiscreteScrollPaging(
-                enabled = !isCurrentPageZoomed,
-                isR2L = pagerIsR2L,
+                enabled = { !context.isZoomed() },
+                isR2L = context.isR2L,
                 allowVerticalWheel = true,
-                onAdvance = onAdvance,
-                onRetreat = onRetreat,
+                onAdvance = context.onAdvance,
+                onRetreat = context.onRetreat,
             )
         },
-        onRegisterNavActions = { adv, ret ->
-            navActions.onAdvance = adv
-            navActions.onRetreat = ret
-        },
+        navController = navController,
         modifier = modifier.fillMaxSize(),
     )
 }

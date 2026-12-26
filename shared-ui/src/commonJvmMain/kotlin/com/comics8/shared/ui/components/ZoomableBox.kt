@@ -24,6 +24,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -155,6 +157,36 @@ internal expect fun Modifier.platformZoomModifier(
     onScaleChanged: ((Float) -> Unit)?,
 ): Modifier
 
+internal enum class TapClassification {
+    IMMEDIATE_SINGLE_TAP,
+    WAIT_FOR_DOUBLE_TAP,
+    DOUBLE_TAP,
+}
+
+internal fun shouldDetectDoubleTapZoom(
+    doubleTapZoomEnabled: Boolean,
+    pointerType: PointerType,
+): Boolean = doubleTapZoomEnabled && pointerType != PointerType.Mouse
+
+internal fun classifyTap(
+    doubleTapZoomEnabled: Boolean,
+    pointerType: PointerType,
+    nowMs: Long,
+    lastTapTimeMs: Long,
+    tapPos: Offset,
+    lastTapPos: Offset,
+    doubleTapTimeoutMs: Long,
+    doubleTapSlopPx: Float,
+): TapClassification {
+    if (!shouldDetectDoubleTapZoom(doubleTapZoomEnabled, pointerType)) {
+        return TapClassification.IMMEDIATE_SINGLE_TAP
+    }
+    val isDoubleTap = (nowMs - lastTapTimeMs < doubleTapTimeoutMs) &&
+        (abs(tapPos.x - lastTapPos.x) < doubleTapSlopPx &&
+            abs(tapPos.y - lastTapPos.y) < doubleTapSlopPx)
+    return if (isDoubleTap) TapClassification.DOUBLE_TAP else TapClassification.WAIT_FOR_DOUBLE_TAP
+}
+
 private class TapTrackingState {
     var lastTapTime: Long = 0L
     var lastTapPos: Offset = Offset.Zero
@@ -173,6 +205,7 @@ fun ZoomableBox(
     state: ZoomableState = rememberZoomableState(resetKey),
     trackpadPinchEnabled: Boolean = false,
     allowVerticalOverflowScroll: Boolean = false,
+    doubleTapZoomEnabled: Boolean = true,
     contentAlignment: Alignment = Alignment.Center,
     onTap: ((Offset, IntSize) -> Unit)? = null,
     onScaleChanged: ((Float) -> Unit)? = null,
@@ -181,6 +214,7 @@ fun ZoomableBox(
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOnScaleChanged by rememberUpdatedState(onScaleChanged)
     val currentAllowVerticalOverflow by rememberUpdatedState(allowVerticalOverflowScroll)
+    val currentDoubleTapZoomEnabled by rememberUpdatedState(doubleTapZoomEnabled)
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val viewConfiguration = LocalViewConfiguration.current
@@ -215,9 +249,11 @@ fun ZoomableBox(
             .pointerInput(resetKey, state, touchSlopPx, doubleTapSlopPx, doubleTapTimeoutMs) {
                 awaitEachGesture {
                     val down = awaitFirstDown(pass = PointerEventPass.Initial, requireUnconsumed = false)
+                    val isNonPrimaryMouseClick =
+                        down.type == PointerType.Mouse && !currentEvent.buttons.isPrimaryPressed
                     val downTime = System.currentTimeMillis()
                     val downPos = down.position
-                    var isTap = true
+                    var isTap = !isNonPrimaryMouseClick
                     var isMultiTouch = false
                     var totalDragX = 0f
                     var totalDragY = 0f
@@ -266,26 +302,41 @@ fun ZoomableBox(
                     val duration = System.currentTimeMillis() - downTime
                     if (isTap && !isMultiTouch && !consumedByChild && duration < 500L) {
                         val now = System.currentTimeMillis()
-                        val isDoubleTap = (now - tapState.lastTapTime < doubleTapTimeoutMs) &&
-                            (abs(downPos.x - tapState.lastTapPos.x) < doubleTapSlopPx &&
-                                abs(downPos.y - tapState.lastTapPos.y) < doubleTapSlopPx)
-
-                        if (isDoubleTap) {
-                            tapState.cancelPendingTap()
-                            tapState.lastTapTime = 0L
-                            state.toggleDoubleTapZoom(downPos)
-                            currentOnScaleChanged?.invoke(state.scale)
-                        } else {
-                            tapState.lastTapTime = now
-                            tapState.lastTapPos = downPos
-                            tapState.cancelPendingTap()
-                            if (currentOnTap != null) {
-                                val tapPos = downPos
-                                val containerSz = state.containerSize
-                                tapState.pendingTapJob = scope.launch {
-                                    delay(doubleTapTimeoutMs)
-                                    tapState.pendingTapJob = null
-                                    currentOnTap?.invoke(tapPos, containerSz)
+                        when (
+                            classifyTap(
+                                doubleTapZoomEnabled = currentDoubleTapZoomEnabled,
+                                pointerType = down.type,
+                                nowMs = now,
+                                lastTapTimeMs = tapState.lastTapTime,
+                                tapPos = downPos,
+                                lastTapPos = tapState.lastTapPos,
+                                doubleTapTimeoutMs = doubleTapTimeoutMs,
+                                doubleTapSlopPx = doubleTapSlopPx,
+                            )
+                        ) {
+                            TapClassification.IMMEDIATE_SINGLE_TAP -> {
+                                tapState.cancelPendingTap()
+                                tapState.lastTapTime = 0L
+                                currentOnTap?.invoke(downPos, state.containerSize)
+                            }
+                            TapClassification.DOUBLE_TAP -> {
+                                tapState.cancelPendingTap()
+                                tapState.lastTapTime = 0L
+                                state.toggleDoubleTapZoom(downPos)
+                                currentOnScaleChanged?.invoke(state.scale)
+                            }
+                            TapClassification.WAIT_FOR_DOUBLE_TAP -> {
+                                tapState.lastTapTime = now
+                                tapState.lastTapPos = downPos
+                                tapState.cancelPendingTap()
+                                if (currentOnTap != null) {
+                                    val tapPos = downPos
+                                    val containerSz = state.containerSize
+                                    tapState.pendingTapJob = scope.launch {
+                                        delay(doubleTapTimeoutMs)
+                                        tapState.pendingTapJob = null
+                                        currentOnTap?.invoke(tapPos, containerSz)
+                                    }
                                 }
                             }
                         }

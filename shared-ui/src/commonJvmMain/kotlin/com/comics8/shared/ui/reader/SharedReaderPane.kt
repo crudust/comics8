@@ -77,7 +77,6 @@ import com.comics8.core.image.ReaderDecodeSizing
 import com.comics8.core.model.DualSpread
 import com.comics8.core.model.ImageHalf
 import com.comics8.core.model.ImageTile
-import com.comics8.core.model.PageTapZone
 import com.comics8.core.model.ReadDirection
 import com.comics8.core.model.ReaderDomain
 import com.comics8.core.model.ReaderTiles
@@ -118,9 +117,9 @@ data class ReaderPlatformConfig(
     val showBottomBarIcons: Boolean = false,
     val showViewerOptionsSheet: Boolean = false,
     val applyNavigationBarsPadding: Boolean = false,
+    val doubleTapZoomEnabled: Boolean = true,
 )
 
-private const val TAP_EDGE_FRACTION = 0.35f
 private const val READER_PRELOAD_DEBOUNCE_MS = 120L
 private const val READER_PRELOAD_WAIT_FOR_CURRENT_MS = 600L
 private val SINGLE_PRELOAD_OFFSETS = listOf(2, 3)
@@ -273,14 +272,8 @@ fun SharedReaderPane(
     state: AppUiState,
     controller: SharedAppController,
     config: ReaderPlatformConfig,
-    pagedModifier: @Composable (
-        pagerState: PagerState,
-        isR2L: Boolean,
-        isCurrentPageZoomed: Boolean,
-        onAdvance: () -> Unit,
-        onRetreat: () -> Unit,
-    ) -> Modifier = { _, _, _, _, _ -> Modifier },
-    onRegisterNavActions: ((onAdvance: (() -> Unit)?, onRetreat: (() -> Unit)?) -> Unit)? = null,
+    pagedModifier: @Composable (ReaderPagedGestureContext) -> Modifier = { Modifier },
+    navController: ReaderNavController? = null,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -313,7 +306,7 @@ fun SharedReaderPane(
                     state = state,
                     controller = controller,
                     config = config,
-                    onRegisterNavActions = onRegisterNavActions,
+                    navController = navController,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -326,7 +319,7 @@ fun SharedReaderPane(
                     config = config,
                     splitWidePages = state.effectiveViewMode == ViewMode.SPLIT,
                     pagedModifier = pagedModifier,
-                    onRegisterNavActions = onRegisterNavActions,
+                    navController = navController,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -336,7 +329,7 @@ fun SharedReaderPane(
                     controller = controller,
                     config = config,
                     pagedModifier = pagedModifier,
-                    onRegisterNavActions = onRegisterNavActions,
+                    navController = navController,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -386,7 +379,7 @@ private fun SharedReaderScrollPane(
     state: AppUiState,
     controller: SharedAppController,
     config: ReaderPlatformConfig,
-    onRegisterNavActions: ((onAdvance: (() -> Unit)?, onRetreat: (() -> Unit)?) -> Unit)?,
+    navController: ReaderNavController?,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -444,10 +437,16 @@ private fun SharedReaderScrollPane(
             }
         }
 
-        val currentOnRegisterNavActions by rememberUpdatedState(onRegisterNavActions)
-        DisposableEffect(onAdvance, onRetreat) {
-            currentOnRegisterNavActions?.invoke(onAdvance, onRetreat)
-            onDispose { currentOnRegisterNavActions?.invoke(null, null) }
+        DisposableEffect(navController, listState, scope) {
+            val handler: (ReaderDomain.BoundaryDirection) -> Boolean = { direction ->
+                when (direction) {
+                    ReaderDomain.BoundaryDirection.ADVANCE -> onAdvance()
+                    ReaderDomain.BoundaryDirection.RETREAT -> onRetreat()
+                }
+                true
+            }
+            navController?.register(handler)
+            onDispose { navController?.unregister(handler) }
         }
 
         // Preserve reading position on the same page image and relative depth when tiling grows or resizes.
@@ -533,6 +532,7 @@ private fun SharedReaderScrollPane(
             resetKey = state.currentEpisode?.wrId,
             trackpadPinchEnabled = state.readerImages.isNotEmpty(),
             allowVerticalOverflowScroll = true,
+            doubleTapZoomEnabled = config.doubleTapZoomEnabled,
             onTap = toggleControls,
         ) {
             LazyColumn(
@@ -641,14 +641,8 @@ private fun SharedReaderPagedLayout(
     isR2L: Boolean,
     rangeTextForZeroBasedPage: (Int) -> String,
     rangeTextForPage: ((Int) -> String)? = null,
-    pagedModifier: @Composable (
-        pagerState: PagerState,
-        isR2L: Boolean,
-        isCurrentPageZoomed: Boolean,
-        onAdvance: () -> Unit,
-        onRetreat: () -> Unit,
-    ) -> Modifier,
-    onRegisterNavActions: ((onAdvance: (() -> Unit)?, onRetreat: (() -> Unit)?) -> Unit)?,
+    pagedModifier: @Composable (ReaderPagedGestureContext) -> Modifier,
+    navController: ReaderNavController?,
     modifier: Modifier = Modifier,
     content: @Composable (
         page: Int,
@@ -659,19 +653,17 @@ private fun SharedReaderPagedLayout(
 ) {
     val strings = LocalStrings.current
     val scope = rememberCoroutineScope()
-    var controlsVisible by remember { mutableStateOf(false) }
-    var nextPromptVisible by remember { mutableStateOf(false) }
-    var prevPromptVisible by remember { mutableStateOf(false) }
-    val promptJobRef = remember { RefHolder<Job?>(null) }
-    var isCurrentPageZoomed by remember { mutableStateOf(false) }
+    val navigator = remember(scope) { PagedReaderNavigator(scope) }
+
+    DisposableEffect(navigator) {
+        onDispose { navigator.dispose() }
+    }
 
     LaunchedEffect(state.currentEpisode?.wrId, pagerState) {
         snapshotFlow { pagerState.currentPage }
             .distinctUntilChanged()
             .collect {
-                nextPromptVisible = false
-                prevPromptVisible = false
-                isCurrentPageZoomed = false
+                navigator.onPageChanged()
             }
     }
 
@@ -680,98 +672,68 @@ private fun SharedReaderPagedLayout(
             .distinctUntilChanged()
             .collect { scrolling ->
                 if (scrolling) {
-                    controlsVisible = false
+                    navigator.onScrollStarted()
                 }
             }
     }
 
     val currentIsR2L by rememberUpdatedState(isR2L)
-    val currentNextPromptVisible by rememberUpdatedState(nextPromptVisible)
-    val currentPrevPromptVisible by rememberUpdatedState(prevPromptVisible)
     val currentState by rememberUpdatedState(state)
     val currentRespectTapZone by rememberUpdatedState(config.respectTapZonePreference)
 
-    val navigate: (ReaderDomain.BoundaryDirection) -> Unit = remember(pagerState, scope) {
+    val navigate: (ReaderDomain.BoundaryDirection) -> Unit = remember(pagerState, navigator) {
         { direction ->
-            controlsVisible = false
-            val isPromptActive = when (direction) {
-                ReaderDomain.BoundaryDirection.ADVANCE -> currentNextPromptVisible
-                ReaderDomain.BoundaryDirection.RETREAT -> currentPrevPromptVisible
-            }
-            when (val decision = ReaderDomain.resolveBoundaryDecision(
+            navigator.navigate(
+                direction = direction,
                 currentPage = pagerState.currentPage,
                 totalPages = pagerState.pageCount,
-                direction = direction,
-                isPromptActive = isPromptActive,
-            )) {
-                is ReaderDomain.BoundaryDecision.PageTurn -> {
-                    if (!pagerState.isScrollInProgress) {
-                        nextPromptVisible = false
-                        prevPromptVisible = false
-                        scope.launch { pagerState.animateScrollToPage(decision.targetPage) }
-                    }
-                }
-                is ReaderDomain.BoundaryDecision.ShowPrompt -> {
-                    val isAdvance = direction == ReaderDomain.BoundaryDirection.ADVANCE
-                    nextPromptVisible = isAdvance
-                    prevPromptVisible = !isAdvance
-                    promptJobRef.value?.cancel()
-                    promptJobRef.value = scope.launch {
-                        delay(3000)
-                        if (isAdvance) nextPromptVisible = false else prevPromptVisible = false
-                    }
-                }
-                is ReaderDomain.BoundaryDecision.ConfirmNavigate -> {
-                    nextPromptVisible = false
-                    prevPromptVisible = false
-                    when (direction) {
-                        ReaderDomain.BoundaryDirection.ADVANCE -> {
-                            if (currentState.hasNextEpisode) controller.openNextEpisode() else controller.closeReader()
-                        }
-                        ReaderDomain.BoundaryDirection.RETREAT -> {
-                            if (currentState.hasPrevEpisode) controller.openPrevEpisode() else controller.closeReader()
-                        }
-                    }
-                }
-            }
+                isScrollInProgress = pagerState.isScrollInProgress,
+                hasNextEpisode = currentState.hasNextEpisode,
+                hasPrevEpisode = currentState.hasPrevEpisode,
+                onAnimateToPage = { targetPage -> pagerState.animateScrollToPage(targetPage) },
+                onOpenNextEpisode = controller::openNextEpisode,
+                onOpenPrevEpisode = controller::openPrevEpisode,
+                onCloseReader = controller::closeReader,
+            )
         }
     }
 
     val onAdvance: () -> Unit = remember(navigate) { { navigate(ReaderDomain.BoundaryDirection.ADVANCE) } }
     val onRetreat: () -> Unit = remember(navigate) { { navigate(ReaderDomain.BoundaryDirection.RETREAT) } }
 
-    val currentOnRegisterNavActions by rememberUpdatedState(onRegisterNavActions)
-    DisposableEffect(onAdvance, onRetreat) {
-        currentOnRegisterNavActions?.invoke(onAdvance, onRetreat)
-        onDispose { currentOnRegisterNavActions?.invoke(null, null) }
+    DisposableEffect(navController, navigate) {
+        val handler: (ReaderDomain.BoundaryDirection) -> Boolean = { direction ->
+            navigate(direction)
+            true
+        }
+        navController?.register(handler)
+        onDispose { navController?.unregister(handler) }
     }
 
-    val handleTap: (Offset, IntSize) -> Unit = remember(onAdvance, onRetreat) {
+    val handleTap: (Offset, IntSize) -> Unit = remember(navigator, onAdvance, onRetreat) {
         { tapOffset, size ->
-            val tapX = tapOffset.x
-            val width = size.width.toFloat()
-            val isNextOnLeft = if (currentRespectTapZone) {
-                when (currentState.pageTapZone) {
-                    PageTapZone.FOLLOW_DIRECTION -> currentIsR2L
-                    PageTapZone.LEFT_NEXT -> true
-                    PageTapZone.RIGHT_NEXT -> false
-                }
-            } else {
-                currentIsR2L
-            }
-            when {
-                tapX < width * TAP_EDGE_FRACTION -> if (isNextOnLeft) onAdvance() else onRetreat()
-                tapX > width * (1f - TAP_EDGE_FRACTION) -> if (isNextOnLeft) onRetreat() else onAdvance()
-                else -> {
-                    controlsVisible = !controlsVisible
-                    nextPromptVisible = false
-                    prevPromptVisible = false
-                }
-            }
+            navigator.handleTap(
+                tapX = tapOffset.x,
+                viewportWidth = size.width.toFloat(),
+                isR2L = currentIsR2L,
+                pageTapZone = currentState.pageTapZone,
+                respectTapZonePreference = currentRespectTapZone,
+                onAdvance = onAdvance,
+                onRetreat = onRetreat,
+            )
         }
     }
 
-    val extraModifier = pagedModifier(pagerState, isR2L, isCurrentPageZoomed, onAdvance, onRetreat)
+    val gestureContext = remember(pagerState, isR2L, navigator, onAdvance, onRetreat) {
+        ReaderPagedGestureContext(
+            pagerState = pagerState,
+            isR2L = isR2L,
+            isZoomed = { navigator.isCurrentPageZoomed },
+            onAdvance = onAdvance,
+            onRetreat = onRetreat,
+        )
+    }
+    val extraModifier = pagedModifier(gestureContext)
 
     Box(
         modifier = modifier
@@ -793,22 +755,20 @@ private fun SharedReaderPagedLayout(
             val isActivePage by remember(pagerState, page) {
                 derivedStateOf { page == pagerState.currentPage }
             }
-            val onScaleChanged = remember(pagerState, page) {
+            val onScaleChanged = remember(pagerState, page, navigator) {
                 { scale: Float ->
-                    if (page == pagerState.currentPage) {
-                        isCurrentPageZoomed = scale > 1.05f
-                    }
+                    navigator.onScaleChanged(isActivePage = page == pagerState.currentPage, scale = scale)
                 }
             }
             content(page, isActivePage, handleTap, onScaleChanged)
         }
 
         EpisodeBoundaryPrompt(
-            visible = nextPromptVisible,
+            visible = navigator.nextPromptVisible,
             title = if (state.hasNextEpisode) strings.promptLastPage else strings.promptLastEpisode,
             subtitle = if (state.hasNextEpisode) strings.promptNextEpisodeHint else strings.promptCloseReaderHint,
             onClick = {
-                nextPromptVisible = false
+                navigator.dismissPrompts()
                 if (state.hasNextEpisode) {
                     controller.openNextEpisode()
                 } else {
@@ -818,11 +778,11 @@ private fun SharedReaderPagedLayout(
         )
 
         EpisodeBoundaryPrompt(
-            visible = prevPromptVisible,
+            visible = navigator.prevPromptVisible,
             title = if (state.hasPrevEpisode) strings.promptFirstPage else strings.promptFirstEpisode,
             subtitle = if (state.hasPrevEpisode) strings.promptPrevEpisodeHint else strings.promptCloseReaderHint,
             onClick = {
-                prevPromptVisible = false
+                navigator.dismissPrompts()
                 if (state.hasPrevEpisode) {
                     controller.openPrevEpisode()
                 } else {
@@ -837,7 +797,7 @@ private fun SharedReaderPagedLayout(
             state = state,
             controller = controller,
             config = config,
-            controlsVisible = controlsVisible,
+            controlsVisible = navigator.controlsVisible,
             pagerState = pagerState,
             rangeTextForZeroBasedPage = rangeTextForZeroBasedPage,
             rangeTextForPage = rangeTextForPage,
@@ -881,14 +841,8 @@ private fun SharedReaderSinglePagePane(
     controller: SharedAppController,
     config: ReaderPlatformConfig,
     splitWidePages: Boolean,
-    pagedModifier: @Composable (
-        pagerState: PagerState,
-        isR2L: Boolean,
-        isCurrentPageZoomed: Boolean,
-        onAdvance: () -> Unit,
-        onRetreat: () -> Unit,
-    ) -> Modifier,
-    onRegisterNavActions: ((onAdvance: (() -> Unit)?, onRetreat: (() -> Unit)?) -> Unit)?,
+    pagedModifier: @Composable (ReaderPagedGestureContext) -> Modifier,
+    navController: ReaderNavController?,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -945,7 +899,7 @@ private fun SharedReaderSinglePagePane(
             isR2L = isR2L,
             rangeTextForZeroBasedPage = { page -> "${page + 1} / ${pagerState.pageCount}" },
             pagedModifier = pagedModifier,
-            onRegisterNavActions = onRegisterNavActions,
+            navController = navController,
             modifier = Modifier.fillMaxSize(),
         ) { page, isActivePage, handleTap, onScaleChanged ->
             val slice = slices.getOrNull(page)
@@ -956,6 +910,7 @@ private fun SharedReaderSinglePagePane(
                 modifier = Modifier.fillMaxSize(),
                 resetKey = page,
                 trackpadPinchEnabled = state.readerImages.isNotEmpty() && isActivePage,
+                doubleTapZoomEnabled = config.doubleTapZoomEnabled,
                 onTap = handleTap,
                 onScaleChanged = onScaleChanged,
             ) {
@@ -984,14 +939,8 @@ private fun SharedReaderDualPagePane(
     state: AppUiState,
     controller: SharedAppController,
     config: ReaderPlatformConfig,
-    pagedModifier: @Composable (
-        pagerState: PagerState,
-        isR2L: Boolean,
-        isCurrentPageZoomed: Boolean,
-        onAdvance: () -> Unit,
-        onRetreat: () -> Unit,
-    ) -> Modifier,
-    onRegisterNavActions: ((onAdvance: (() -> Unit)?, onRetreat: (() -> Unit)?) -> Unit)?,
+    pagedModifier: @Composable (ReaderPagedGestureContext) -> Modifier,
+    navController: ReaderNavController?,
     modifier: Modifier = Modifier,
 ) {
     val strings = LocalStrings.current
@@ -1093,13 +1042,14 @@ private fun SharedReaderDualPagePane(
                 formatDualSpreadRangeText(currentSpreads.getOrNull(page - 1), state.readerImages.size, isR2L)
             },
             pagedModifier = pagedModifier,
-            onRegisterNavActions = onRegisterNavActions,
+            navController = navController,
             modifier = Modifier.fillMaxSize(),
         ) { spreadIdx, isActivePage, handleTap, onScaleChanged ->
             ZoomableBox(
                 modifier = Modifier.fillMaxSize(),
                 resetKey = spreadIdx,
                 trackpadPinchEnabled = state.readerImages.isNotEmpty() && isActivePage,
+                doubleTapZoomEnabled = config.doubleTapZoomEnabled,
                 onTap = handleTap,
                 onScaleChanged = onScaleChanged,
             ) {

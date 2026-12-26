@@ -26,15 +26,15 @@ import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.unit.dp
+import com.comics8.core.model.DiscreteScrollLatch
+import com.comics8.core.model.DiscreteScrollOutcome
 import com.comics8.core.model.ReaderDomain
-import com.comics8.core.model.ReaderDomain.BoundaryDirection
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
-import kotlin.math.abs
 
 const val IMPORT_JS_LABEL = "Import JS File"
 
@@ -49,19 +49,9 @@ fun pickJsFile(dialogTitle: String = IMPORT_JS_LABEL): File? {
     return file.takeIf { it.isFile }
 }
 
-private class DiscreteScrollState {
-    var isLatched: Boolean = false
-    var lastTriggerEpoch: Long = 0L
-    var idleDeadlineMs: Long = 0L
-    var idleJob: Job? = null
-    var streamStartedAtTop: Boolean = false
-    var streamAxis: ReaderDomain.ScrollGestureAxis = ReaderDomain.ScrollGestureAxis.UNDECIDED
-
-    fun resetStream() {
-        isLatched = false
-        streamStartedAtTop = false
-        streamAxis = ReaderDomain.ScrollGestureAxis.UNDECIDED
-    }
+private class ScrollIdleTimer {
+    var deadlineMs: Long = 0L
+    var job: Job? = null
 }
 
 /**
@@ -72,14 +62,13 @@ private class DiscreteScrollState {
  * Gesture ownership contract:
  * - Scroll events are observed on [PointerEventPass.Initial] so a recognised page turn / pull-to-refresh
  *   is consumed before the inner scrollable applies it (no scroll + page turn double-apply).
- * - A stream locks its dominant axis once; a vertical list stream never turns pages.
- * - Pull-to-refresh requires an upward drag that started at the top edge and works independently
- *   of whether horizontal paging [enabled] is active.
+ * - Dominant-axis locking, top-edge pull-to-refresh arming, idle unlatch, and cooldown live in [DiscreteScrollLatch].
+ * - [enabled] is read synchronously at event time so zoom transitions never lag behind recomposition.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun Modifier.desktopDiscreteScrollPaging(
-    enabled: Boolean = true,
+    enabled: () -> Boolean = { true },
     isR2L: Boolean = false,
     allowVerticalWheel: Boolean = false,
     threshold: Float = ReaderDomain.SCROLL_PAGE_THRESHOLD,
@@ -90,19 +79,26 @@ fun Modifier.desktopDiscreteScrollPaging(
     onPullRefresh: (() -> Unit)? = null,
     isAtTop: () -> Boolean = { false },
 ): Modifier {
-    val isEnabled by rememberUpdatedState(enabled)
+    val currentEnabled by rememberUpdatedState(enabled)
     val currentIsR2L by rememberUpdatedState(isR2L)
     val currentOnAdvance by rememberUpdatedState(onAdvance)
     val currentOnRetreat by rememberUpdatedState(onRetreat)
     val currentOnPullRefresh by rememberUpdatedState(onPullRefresh)
     val currentIsAtTop by rememberUpdatedState(isAtTop)
     val scope = rememberCoroutineScope()
-    val scrollState = remember { DiscreteScrollState() }
+    val latch = remember(threshold, idleThreshold, cooldownMs) {
+        DiscreteScrollLatch(
+            threshold = threshold,
+            idleThreshold = idleThreshold,
+            cooldownMs = cooldownMs,
+        )
+    }
+    val idleTimer = remember(latch) { ScrollIdleTimer() }
 
-    DisposableEffect(scrollState) {
+    DisposableEffect(idleTimer) {
         onDispose {
-            scrollState.idleJob?.cancel()
-            scrollState.idleJob = null
+            idleTimer.job?.cancel()
+            idleTimer.job = null
         }
     }
 
@@ -110,105 +106,56 @@ fun Modifier.desktopDiscreteScrollPaging(
         if (event.keyboardModifiers.isCtrlPressed || event.keyboardModifiers.isMetaPressed) {
             return@onPointerEvent
         }
-        val pullRefreshHandler = currentOnPullRefresh
-        if (!isEnabled && pullRefreshHandler == null) {
-            scrollState.resetStream()
-            return@onPointerEvent
-        }
 
+        val pagingEnabled = currentEnabled()
+        val pullRefreshHandler = currentOnPullRefresh
         val deltaX = event.changes.sumOf { it.scrollDelta.x.toDouble() }.toFloat()
         val deltaY = event.changes.sumOf { it.scrollDelta.y.toDouble() }.toFloat()
-        val absX = abs(deltaX)
-        val absY = abs(deltaY)
-
         val now = System.currentTimeMillis()
-        val remainingCooldown = (cooldownMs - (now - scrollState.lastTriggerEpoch)).coerceAtLeast(0L)
-        scrollState.idleDeadlineMs = now + maxOf(150L, remainingCooldown)
-        if (scrollState.idleJob?.isActive != true) {
-            scrollState.idleJob = scope.launch {
-                while (true) {
-                    val waitMs = scrollState.idleDeadlineMs - System.currentTimeMillis()
-                    if (waitMs <= 0L) break
-                    delay(waitMs)
+
+        if (pagingEnabled || pullRefreshHandler != null) {
+            idleTimer.deadlineMs = now + latch.idleResetWindowMs(now)
+            if (idleTimer.job?.isActive != true) {
+                idleTimer.job = scope.launch {
+                    while (true) {
+                        val waitMs = idleTimer.deadlineMs - System.currentTimeMillis()
+                        if (waitMs <= 0L) break
+                        delay(waitMs)
+                    }
+                    latch.resetStream()
+                    idleTimer.job = null
                 }
-                scrollState.resetStream()
-                scrollState.idleJob = null
             }
         }
 
-        if (scrollState.streamAxis == ReaderDomain.ScrollGestureAxis.UNDECIDED) {
-            scrollState.streamAxis = ReaderDomain.resolveScrollGestureAxis(deltaX, deltaY, idleThreshold)
-        }
-
-        val isAtTopNow = currentIsAtTop()
-        if (!scrollState.streamStartedAtTop && isAtTopNow) {
-            scrollState.streamStartedAtTop = true
-        }
-
-        val isVerticalPull = pullRefreshHandler != null && ReaderDomain.isPullRefreshGesture(
-            deltaX = deltaX,
-            deltaY = deltaY,
-            isStreamArmedAtTop = scrollState.streamStartedAtTop,
-            isAtTop = isAtTopNow,
-        )
-        val isHorizontalPageTurnStream =
-            scrollState.streamAxis == ReaderDomain.ScrollGestureAxis.HORIZONTAL && absX > absY
-
-        if (!isVerticalPull) {
-            if (!isEnabled) {
-                if (scrollState.isLatched && scrollState.streamAxis != ReaderDomain.ScrollGestureAxis.VERTICAL) {
-                    scrollState.isLatched = false
-                }
-                return@onPointerEvent
+        when (
+            latch.onScroll(
+                deltaX = deltaX,
+                deltaY = deltaY,
+                nowMs = now,
+                pagingEnabled = pagingEnabled,
+                isR2L = currentIsR2L,
+                allowVerticalWheel = allowVerticalWheel,
+                pullRefreshEnabled = pullRefreshHandler != null,
+                isAtTop = currentIsAtTop(),
+            )
+        ) {
+            DiscreteScrollOutcome.PASS_THROUGH -> Unit
+            DiscreteScrollOutcome.CONSUME_LATCHED -> {
+                event.changes.forEach { it.consume() }
             }
-            if (!allowVerticalWheel && !isHorizontalPageTurnStream) {
-                return@onPointerEvent
+            DiscreteScrollOutcome.PULL_REFRESH -> {
+                event.changes.forEach { it.consume() }
+                pullRefreshHandler?.invoke()
             }
-        }
-
-        if (ReaderDomain.isScrollIdle(deltaX, deltaY, idleThreshold)) {
-            if (now - scrollState.lastTriggerEpoch >= cooldownMs) {
-                scrollState.isLatched = false
+            DiscreteScrollOutcome.ADVANCE -> {
+                event.changes.forEach { it.consume() }
+                currentOnAdvance()
             }
-            return@onPointerEvent
-        }
-
-        if (scrollState.isLatched) {
-            event.changes.forEach { it.consume() }
-            return@onPointerEvent
-        }
-
-        if (now - scrollState.lastTriggerEpoch < cooldownMs) {
-            return@onPointerEvent
-        }
-
-        if (isVerticalPull) {
-            scrollState.isLatched = true
-            scrollState.lastTriggerEpoch = now
-            event.changes.forEach { it.consume() }
-            pullRefreshHandler.invoke()
-            return@onPointerEvent
-        }
-
-        if (!isEnabled) {
-            return@onPointerEvent
-        }
-
-        val direction = ReaderDomain.resolveScrollDirection(
-            deltaX = deltaX,
-            deltaY = deltaY,
-            isR2L = currentIsR2L,
-            threshold = threshold,
-        ) ?: return@onPointerEvent
-
-        scrollState.isLatched = true
-        scrollState.lastTriggerEpoch = now
-        event.changes.forEach { it.consume() }
-
-        if (direction == BoundaryDirection.ADVANCE) {
-            currentOnAdvance()
-        } else {
-            currentOnRetreat()
+            DiscreteScrollOutcome.RETREAT -> {
+                event.changes.forEach { it.consume() }
+                currentOnRetreat()
+            }
         }
     }
 }

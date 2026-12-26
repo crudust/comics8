@@ -1,9 +1,0 @@
-package com.comics8.desktop.ui.components
-
-import com.comics8.shared.ui.components.LocalTrackpadPinchDispatcher as SharedLocalTrackpadPinchDispatcher
-import com.comics8.shared.ui.components.MacTrackpadPinchBridge as SharedMacTrackpadPinchBridge
-import com.comics8.shared.ui.components.TrackpadPinchDispatcher as SharedTrackpadPinchDispatcher
-
-internal val LocalTrackpadPinchDispatcher = SharedLocalTrackpadPinchDispatcher
-internal typealias TrackpadPinchDispatcher = SharedTrackpadPinchDispatcher
-internal typealias MacTrackpadPinchBridge = SharedMacTrackpadPinchBridge

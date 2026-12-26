@@ -34,3 +34,16 @@ buildscript {
         classpath("org.jdom:jdom2:2.0.6.1")
     }
 }
+
+// AGP 9's androidLintTool configuration resolves com.android.tools.lint:lint-gradle independently of
+// the root buildscript classpath, pulling bouncycastle 1.80.2 (CVE-2026-12860 needs >= 1.85).
+subprojects {
+    configurations.matching { it.name == "androidLintTool" }.configureEach {
+        resolutionStrategy.eachDependency {
+            if (requested.group == "org.bouncycastle" && requested.name.endsWith("-jdk18on")) {
+                useVersion("1.87")
+                because("Patch CVE-2026-12860 in AGP androidLintTool")
+            }
+        }
+    }
+}

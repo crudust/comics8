@@ -55,9 +55,6 @@ import com.comics8.desktop.data.DesktopSourcePrefs
 import com.comics8.desktop.ui.DesktopViewModel
 import com.comics8.desktop.ui.Screen
 import com.comics8.desktop.ui.components.DesktopPullToRefreshIndicator
-import com.comics8.desktop.ui.components.LocalTrackpadPinchDispatcher
-import com.comics8.desktop.ui.components.MacTrackpadPinchBridge
-import com.comics8.desktop.ui.components.TrackpadPinchDispatcher
 import com.comics8.desktop.ui.components.desktopDiscreteScrollPaging
 import com.comics8.desktop.ui.components.pickJsFile
 import com.comics8.desktop.ui.reader.LocalReaderKeyDispatcher
@@ -73,6 +70,9 @@ import com.comics8.shared.ui.SharedAppShell
 import com.comics8.shared.ui.SharedPlatformRoot
 import com.comics8.shared.ui.components.AppToastPill
 import com.comics8.shared.ui.components.LoadingPane
+import com.comics8.shared.ui.components.LocalTrackpadPinchDispatcher
+import com.comics8.shared.ui.components.MacTrackpadPinchBridge
+import com.comics8.shared.ui.components.TrackpadPinchDispatcher
 import com.comics8.shared.ui.defaultBackupFileName
 import com.comics8.shared.ui.theme.ComicsTheme
 import com.comics8.shared.ui.theme.LocalStrings
@@ -557,7 +557,7 @@ private fun ComicsDesktopAppContent(
                 modifier = Modifier
                     .fillMaxSize()
                     .desktopDiscreteScrollPaging(
-                        enabled = canSwipePage,
+                        enabled = { canSwipePage },
                         onAdvance = { if (state.page < state.lastPage) controller.nextPage() },
                         onRetreat = { if (state.page > 1) controller.prevPage() },
                         onPullRefresh = if (canPullRefresh) { { controller.refresh() } } else null,
@@ -578,7 +578,7 @@ private fun ComicsDesktopAppContent(
                 modifier = Modifier
                     .fillMaxSize()
                     .desktopDiscreteScrollPaging(
-                        enabled = canSwipePage,
+                        enabled = { canSwipePage },
                         onAdvance = {
                             if (state.episodePage < state.episodeLastPage) {
                                 controller.nextEpisodePage()
